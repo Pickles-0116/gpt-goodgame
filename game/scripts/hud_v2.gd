@@ -89,6 +89,11 @@ class MiniMap extends Control:
 		var safe_half=game.state.safe_half()
 		draw_rect(Rect2(c-Vector2(safe_half,safe_half)*scale_factor,Vector2(safe_half*2.0,safe_half*2.0)*scale_factor),Color(0.36,0.82,0.72,0.65),false,1.0)
 		var compass=[Vector2(c.x,3),Vector2(size.x-3,c.y),Vector2(3,c.y),Vector2(c.x,size.y-3)]
+		var compass_font=game.ui.root.theme.default_font
+		draw_string(compass_font,Vector2(c.x-5,15),"北",HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("a9bac5"))
+		draw_string(compass_font,Vector2(size.x-15,c.y-5),"东",HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("a9bac5"))
+		draw_string(compass_font,Vector2(4,c.y-5),"西",HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("a9bac5"))
+		draw_string(compass_font,Vector2(c.x-5,size.y-4),"南",HORIZONTAL_ALIGNMENT_LEFT,-1,11,Color("a9bac5"))
 		for side in game._night_preview_sides():
 			draw_circle(compass[int(side)],3.0,Color("edb46e"))
 		for p in game.pois:
@@ -205,6 +210,12 @@ class ItemIcon extends Control:
 			draw_style_box(_rounded(Color("7b8a7f")),Rect2(c-Vector2(27,17),Vector2(54,34)));draw_rect(Rect2(c+Vector2(-8,0),Vector2(16,4)),Color("d8c58c"));draw_arc(c+Vector2(0,-18),14,PI,TAU,10,Color("b7c3b3"),4,true)
 		elif kind=="crowbar":
 			draw_line(c+Vector2(-20,20),c+Vector2(16,-16),Color("b86f54"),8,true);draw_arc(c+Vector2(17,-16),12,-1.6,0.6,10,Color("b86f54"),7,true)
+		elif kind=="lumber":
+			draw_style_box(_rounded(Color("101b24")),Rect2(Vector2.ZERO,size))
+			for i in range(3):
+				var y=c.y-14+i*13
+				draw_rect(Rect2(c.x-27,y,44,11),Color("9b764e"));draw_circle(Vector2(c.x+19,y+5.5),5.5,Color("d0a56f"))
+			draw_colored_polygon(PackedVector2Array([c+Vector2(-28,-10),c+Vector2(0,-29),c+Vector2(28,-10)]),Color("6b5944"))
 		elif kind=="repair":
 			draw_style_box(_rounded(Color("3f5354")),Rect2(c-Vector2(28,20),Vector2(56,40)))
 			draw_line(c+Vector2(-18,12),c+Vector2(12,-16),Color("d9c27d"),7,true);draw_circle(c+Vector2(15,-19),8,Color("d9c27d"));draw_circle(c+Vector2(15,-19),3,Color("3f5354"))
@@ -224,7 +235,7 @@ func _ready() -> void:
 	var theme=Theme.new();var font=SystemFont.new();font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","sans-serif"]);theme.default_font=font;theme.default_font_size=17;root.theme=theme
 	var top=_frame(root,SURFACE,14);top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE);top.offset_left=18;top.offset_right=-18;top.offset_top=16;top.offset_bottom=87
 	var row=HBoxContainer.new();top.add_child(row);row.add_theme_constant_override("separation",22)
-	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.1",10,GOLD)
+	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.2",10,GOLD)
 	var info=VBoxContainer.new();row.add_child(info);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	status=_label(info,"",18,INK);resources=_label(info,"",15,MUTED)
 	_button(row,"采购  P",func():show_shop(),true)
@@ -248,7 +259,7 @@ func _ready() -> void:
 	var gunrow=HBoxContainer.new();gunbox.add_child(gunrow);weapon_label=_label(gunrow,"",17,INK);weapon_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ammo_label=_label(gunrow,"",25,GOLD)
 	equipment_label=_label(gunbox,"",14,MUTED)
 	_label(gunbox,"1 手枪  2 冲锋  3 撬棍  4 霰弹  5 步枪",13,GOLD)
-	footer_hint=_label(root,"WASD 移动   左键攻击   R 换弹   3 撬棍   E 交互   P 采购   B 建造   Tab 居民   I 背包   H 操作教程",12,MUTED);footer_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE);footer_hint.offset_left=22;footer_hint.offset_top=-29;footer_hint.offset_bottom=-8
+	footer_hint=_label(root,"WASD 移动   Shift 切换奔跑   左键攻击   R 换弹/应急加固   E 交互   P 采购   B 建造   Tab 居民   I 背包   H 操作教程",12,MUTED);footer_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE);footer_hint.offset_left=22;footer_hint.offset_top=-29;footer_hint.offset_bottom=-8
 	prompt_frame=_frame(root,Color("101c25"),12);prompt_frame.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM);prompt_frame.offset_left=-295;prompt_frame.offset_right=295;prompt_frame.offset_top=-119;prompt_frame.offset_bottom=-53
 	var promptbox=VBoxContainer.new();prompt_frame.add_child(promptbox);prompt=_label(promptbox,"",18,INK);prompt.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;search_bar=_bar(promptbox,GOLD,4)
 	toast_frame=_frame(root,Color("20392f"),10);toast_frame.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP);toast_frame.offset_left=-350;toast_frame.offset_right=350;toast_frame.offset_top=100;toast_frame.offset_bottom=148
@@ -262,7 +273,7 @@ func _process(delta: float) -> void:
 	status.text="第 %d 天    %s    %s     核心 %d%%" % [s.day,"白昼 · 搜索整备" if s.phase=="day" else "入夜 · 尸潮防御",("%02d:%02d" % [int(s.day_time)/60,int(s.day_time)%60]) if s.phase=="day" else "剩余 %d" % [game.enemies.size()+game.spawn_left],int(s.core_hp/10)]
 	resources.text="金币 %d     食物 %d   淡水 %d     木材 %d   金属 %d     居民 %d/%d   营地 %d×%d%s" % [s.gold,s.stock.food,s.stock.water,s.stock.wood,s.stock.metal,s.residents.size(),s.beds,int(s.safe_half()*2),int(s.safe_half()*2),"   维修 "+("开" if s.auto_repair_enabled else "关") if game._has_repair_station() else ""]
 	health.value=s.hp;stamina_bar.value=game.stamina;health_label.text="生命 %d / 100       体力 %d" % [int(s.hp),int(game.stamina)]
-	condition_label.text=("蹲行 · " if game.crouching else "")+"M 医疗 · "+game.survival.symptoms()
+	condition_label.text=("蹲行 · " if game.crouching else ("奔跑 · " if game.sprint_toggled else ""))+"M 医疗 · "+game.survival.symptoms()
 	if not game.survival.treatment.is_empty():
 		condition_label.text="处理中 %.1f秒 · 移动可中断" % game.survival.treatment.left
 	var bag=s.bag_slots()
@@ -271,7 +282,7 @@ func _process(delta: float) -> void:
 			if s.weapons.is_empty():task_label.text="先按 P 购买手枪与弹药\n北侧民居：补给 / 两名幸存者\nH 查看操作与换枪"
 			elif not game.followers.is_empty() or bag>0:task_label.text="回核心门口按 E\n存放物资并接收幸存者\n随后按 B → 城防 修北门"
 			else:task_label.text="北侧民居：搜索并救人\nB → 城防：修建北门\n首夜12只 / 3批，Enter 入夜"
-		else:task_label.text=game.survival.supply_note+"\n"+game.survival.rescue_note+"\nC 蹲行 · M 医疗 · V 照明"
+		else:task_label.text=game.stage_objective()+"\n"+game.survival.supply_note+"\n"+game.survival.rescue_note
 	else:
 		task_label.text=game.night_forecast()+"\nR 换弹 · 3 撬棍 · G 投雷\n下一只约 %.0fs · E 修墙" % maxf(0,game.spawn_timer)
 	if s.phase=="day":
@@ -345,7 +356,7 @@ func close() -> void:
 	is_open=false;modal.hide();mode=""
 
 func show_intro() -> void:
-	mode="intro";clear_body("余烬围城","白天搜城 · 入夜守城    /    营地优化 0.5.1")
+	mode="intro";clear_body("余烬围城","白天搜城 · 入夜守城    /    营地优化 0.5.2")
 	var title=_label(modal_body,"让余烬成为新的家园。",36,GOLD);title.custom_minimum_size.y=95
 	var row=HBoxContainer.new();modal_body.add_child(row);row.add_theme_constant_override("separation",16)
 	for text in [["01  搜索城镇","找到食物、淡水与幸存者。\n珍贵的手雷和陷阱只有探索能获得。"],["02  建起防线","修墙、训练步枪手、架设自动机枪。\n每笔金币都会改变下一晚的防守。"],["03  守到黎明","亲自瞄准射击，支援薄弱防线。\n清完尸潮，迎来新的白天。"]]:
@@ -388,6 +399,12 @@ func show_shop(tab: String="weapons") -> void:
 		var buy_button=_button(modal_body,"购买应急木材包  -80金币 / +10木材",func():game.buy_wood_pack();show_shop("recycle"),true)
 		buy_button.disabled=s.gold<int(Catalog.WOOD_PACK.price) or s.wood_packs_today>=int(Catalog.WOOD_PACK.daily)
 		_label(modal_body,"当前金币 %d  ·  当前木材 %d" % [s.gold,int(s.stock.get("wood",0))],15,MUTED)
+		_label(modal_body,"食水回收：食物 2 份→1 金币，淡水 4 份→1 金币；每日各最多回收 20 份，只在有多余库存时使用。" ,15,MUTED)
+		var recycle_row=HBoxContainer.new();modal_body.add_child(recycle_row);recycle_row.add_theme_constant_override("separation",10)
+		var food_button=_button(recycle_row,"回收食物（今日 %d/20）" % int(s.food_recycled_today),func():game.recycle_food();show_shop("recycle"))
+		food_button.disabled=int(s.stock.food)<2 or int(s.food_recycled_today)>=20
+		var water_button=_button(recycle_row,"回收淡水（今日 %d/20）" % int(s.water_recycled_today),func():game.recycle_water();show_shop("recycle"))
+		water_button.disabled=int(s.stock.water)<4 or int(s.water_recycled_today)>=20
 		return
 	var grid=_grid(modal_body,3)
 	var s=game.state
@@ -414,6 +431,7 @@ func show_shop(tab: String="weapons") -> void:
 		_product(grid,"turret","墙载自动机枪","无需人员 · 18米射程\n靠近目标墙段安装，使用仓库9mm","650 金币 + 10金属",func():game.install_turret();show_shop(tab))
 		_product(grid,"upgrade","强化围墙","耐久上限 300 → 700\n靠近目标墙段改装，保留耐久比例","120 金币 + 5金属",func():game.upgrade_wall();show_shop(tab))
 		_product(grid,"plate","复合护板","破墙者伤害降低25%\n白天靠近木墙安装工作台成品","库存 %d" % int(s.items.get("plate",0)),func():game.survival.install_plate();show_shop(tab))
+		_product(grid,"repairkit","应急加固包","靠近受损围墙/城门按 R 立即修复 150 耐久\n每日最多 2 个 · 库存 %d" % int(s.items.get("repairkit",0)),"%d 金币" % int(Catalog.REPAIRKIT.price),func():game.buy_repairkit();show_shop(tab))
 		_label(modal_body,"需要新建墙体、住房或部署陷阱？按 B 打开独立建造面板。",16,MUTED)
 
 func show_build(tab: String="living") -> void:
@@ -423,12 +441,12 @@ func show_build(tab: String="living") -> void:
 	_button(tabs,"居住与生产 · 床位 / 食物 / 淡水",show_build.bind("living"),tab=="living")
 	_button(tabs,"城防 · 北门 / 围墙 / 陷阱",show_build.bind("defense"),tab=="defense")
 	_button(tabs,"制作与医疗",show_build.bind("facilities"),tab=="facilities")
-	var note="回核心按 E 入库，设施放好后靠近按 E 使用。急救台可升级为医疗站。" if tab=="facilities" else "接回居民后，按 Tab 分配工作；每座农田 / 净水站有2个岗位。木材和金属需要先回核心按 E 入库。"
+	var note="回核心按 E 入库，设施放好后靠近按 E 使用。急救台可升级为医疗站。" if tab=="facilities" else "接回居民后，按 Tab 分配工作；农田 / 净水站 / 伐木棚各有2个岗位。木材和金属需要先回核心按 E 入库；伐木棚需先扩建到一级营地。"
 	note+=" 木材不足可在 P → 资源回收购买应急木材包（10木材/80金币，每日2包）。"
 	_label(modal_body,note,15,MUTED)
 	var grid=_grid(modal_body,2 if tab=="living" else 3)
 	if tab=="defense":_product(grid,"gate","修建北门 · 原缺口","固定修在北侧缺口 · 无需瞄准\n已有两段普通木墙可折抵全部造价","至多80金币 · 10木材",func():game.build_north_gate();show_build("defense"))
-	var ids=["tent","house","farm","water"] if tab=="living" else ["wall","gate"] if tab=="defense" else ["bench","aid","cook","repair"]
+	var ids=["tent","house","farm","water","lumber"] if tab=="living" else ["wall","gate"] if tab=="defense" else ["bench","aid","cook","repair"]
 	for id in ids:
 		var b=Catalog.BUILDINGS[id]
 		var extra=" · %d布料" % b.cloth if b.has("cloth") else ""
@@ -585,7 +603,7 @@ func _inventory_detail(id: String) -> String:
 		"trap": return "白天预埋，敌人触发爆炸；未触发可按 E 回收"
 		"foam": return "部署后缠绕减速；工作台制作"
 		"meal": return "恢复35体力，抵扣今日一份口粮；炊事台制作"
-		"repairkit": return "应急加固包（后续批次）"
+		"repairkit": return "靠近受损围墙或城门按 R：立即修复150耐久；每日可买2个"
 		"plate": return "安装到围墙，降低破墙者伤害；工作台制作"
 	return "物品"
 
@@ -607,14 +625,15 @@ func show_residents() -> void:
 	clear_body("居民与岗位","居民 %d / %d 床位   ·   普通幸存者 %d   ·   协防 %d   ·   食物 %d / 淡水 %d" % [s.residents.size(),s.beds,s.count_role("civilian"),s.count_role("rifleman")+s.count_role("gunner"),s.stock.food,s.stock.water])
 	var actions=HBoxContainer.new();modal_body.add_child(actions)
 	_button(actions,"扩床位 / 建农田 / 建净水站 →",func():show_build("living"),true)
-	_button(actions,"轮换巡逻墙段",func():game.rotate_guard_posts();show_residents())
+	_button(actions,"自动分散巡逻",func():game.auto_assign_guard_sides();show_residents())
 	_button(actions,"训练协防 →",func():show_shop("units"),true)
-	var capacity={"farm":0,"water":0};var workers={"farm":0,"water":0}
+	var capacity={"farm":0,"water":0,"wood":0};var workers={"farm":0,"water":0,"wood":0}
 	for b in s.buildings:
 		if capacity.has(b.id) and b.hp>0:capacity[b.id]+=2
+		if b.id=="lumber" and b.hp>0:capacity["wood"]+=2
 	for person in s.residents:
 		if workers.has(person.job):workers[person.job]+=1
-	_label(modal_body,"农田岗位 %d/%d   净水岗位 %d/%d   ·   普通居民不会自动战斗；先建设，再在每人右侧选择岗位。" % [workers.farm,capacity.farm,workers.water,capacity.water],15,GOLD)
+	_label(modal_body,"农田岗位 %d/%d   净水岗位 %d/%d   伐木岗位 %d/%d   ·   普通居民不会自动战斗；先建设，再在每人右侧选择岗位。" % [workers.farm,capacity.farm,workers.water,capacity.water,workers.wood,capacity.wood],15,GOLD)
 	_label(modal_body,"仓库弹药  9mm %d / 步枪 %d    ·    步枪手使用步枪弹，自动机枪使用9mm。" % [s.warehouse_ammo["9mm"],s.warehouse_ammo.rifle],15,MUTED)
 	var scroll=ScrollContainer.new();modal_body.add_child(scroll);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	var list=VBoxContainer.new();scroll.add_child(list);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;list.add_theme_constant_override("separation",10)
@@ -622,16 +641,22 @@ func show_residents() -> void:
 	for person in s.residents:
 		var p=_frame(list,Color("20303c"),15);var row=HBoxContainer.new();p.add_child(row)
 		var role={"civilian":"普通幸存者","rifleman":"守城步枪手","gunner":"机枪手"}.get(person.role,person.role)
-		var job={"idle":"待命","farm":"农田工作","water":"取水工作"}.get(person.job,"驻防")
+		var job={"idle":"待命","farm":"农田工作","water":"取水工作","wood":"伐木工作"}.get(person.job,"驻防")
 		var label=_label(row,"%s     %s" % [person.name,role],19,INK);label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if person.has("care"):
 			_label(row,"正在接受护理",16,TEAL)
 		elif person.role=="civilian" and not person.training:
 			var select=OptionButton.new();row.add_child(select);select.custom_minimum_size=Vector2(190,40)
-			for text in ["待命休息","分配到农田","分配到净水站"]:select.add_item(text)
-			select.selected=["idle","farm","water"].find(person.job)
-			select.item_selected.connect(func(index):game.report(s.assign_person_job(int(person.id),["idle","farm","water"][index]),"岗位已调整");show_residents())
-		else:_label(row,"训练中" if person.training else "沿墙巡逻",16,TEAL)
+			for text in ["待命休息","分配到农田","分配到净水站","分配到伐木棚"]:select.add_item(text)
+			select.selected=["idle","farm","water","wood"].find(person.job)
+			select.item_selected.connect(func(index):game.report(s.assign_person_job(int(person.id),["idle","farm","water","wood"][index]),"岗位已调整");show_residents())
+		else:
+			_label(row,"训练中" if person.training else "沿墙巡逻",16,TEAL)
+			if not person.training and person.role in ["rifleman","gunner"]:
+				var side_select=OptionButton.new();row.add_child(side_select);side_select.custom_minimum_size=Vector2(108,40)
+				for side_text in ["北侧","东侧","南侧","西侧"]:side_select.add_item(side_text)
+				side_select.selected=game.guard_side_for(person)
+				side_select.item_selected.connect(func(index):game.set_guard_side(int(person.id),index);show_residents())
 		_label(row,"生命 %d" % int(person.hp),16,MUTED)
 	_label(modal_body,"所有居民都消耗食物与淡水。转职改变职业，不会增加或扣除总人口。",15,MUTED)
 
@@ -693,17 +718,17 @@ func show_help() -> void:
 	var scroll=ScrollContainer.new();modal_body.add_child(scroll);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	var list=VBoxContainer.new();scroll.add_child(list);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;list.add_theme_constant_override("separation",10)
 	for entry in [
-		["移动与交互","WASD 移动 · Shift 冲刺 · 空格向鼠标方向闪避 · E 轻按搜索；回核心门口 E 入库并接收跟随者。"],
+		["移动与交互","WASD 移动 · Shift 切换奔跑/步行 · 空格向鼠标方向闪避 · E 轻按搜索；回核心门口 E 入库并接收跟随者。"],
 		["大点与零散搜刮","民居和仓库货多。弃车尾、树下包裹、废物桶与路障旁有零散补给，靠近青色小圈按 E。搜空后保留空状态。"],
 		["攻击与换枪","鼠标瞄准，按住左键攻击 · R 换弹 · 1 手枪 / 2 冲锋枪 / 3 应急撬棍 / 4 霰弹枪 / 5 步枪。未拥有的枪不能切换。"],
 		["没子弹怎么办","按 3 随时切撬棍，近距离左键挥击消耗体力；也可 P 买个人弹药。白天民居、警务点和物资仓可搜索到子弹。"],
 		["居民如何工作","B → 居住与生产：帐篷+2床、住所+4床；建农田或净水站后，Tab 在每人右侧选择岗位，夜间回营地休息。"],
-		["守城步枪手","训练完成后沿墙来回巡逻；夜晚会自动攻击射程内、枪线可达的任意方向敌人，不再要求正面扇区。轮换巡逻墙段只改变巡逻位置。使用公共仓库步枪弹。"],
+		["守城步枪手","训练完成并选择巡逻侧后沿该侧墙来回巡逻；夜晚会自动攻击射程内、枪线可达的任意方向敌人。每人可在 Tab 居民面板单独换巡逻侧，点击“自动分散巡逻”可把协防分到四方。使用公共仓库步枪弹，接敌后先瞄准再开火。"],
 		["首日建议","500金币：手枪180 + 两包9mm120 + 北门80，可另买医疗包60。搜索北侧民居，回核心 E，再 B → 城防修北门，靠近 E 开关。"],
 		["夜袭与街头帮派","第1夜仅北侧；第2夜北+东北或西北；第3夜北/东/西；第4夜起四向。第二天白天起橙点是敌对帮派；第3天起留意掷弹手的毒气落点。"],
 		["制作、医疗与补给","B → 制作与医疗建工作台、急救台、炊事台和自动维修站。E 领取夜间掉落和浅蓝临时补给。M 选药，Q 快速急救，V 投信号棒。"],
 		["营地扩建与维修","B → 居住与生产可扩建安全区；B → 制作与医疗建自动维修站，每4秒用10金币+1木材修补最多75点。"],
-		["资源回收与背包","P → 资源回收可卖废金属（4金币/个）并买应急木材包（10木材/80金币，每天2包）。按 I 查看枪械、药品、弹药、背包与仓库。"]
+		["资源回收与背包","P → 资源回收可卖废金属（4金币/个）、买应急木材包（10木材/80金币，每天2包）并回收多余食水；P → 城防改装可买应急加固包（每日2个），靠近受损墙体按 R 立即修复150耐久。按 I 查看枪械、药品、弹药、背包与仓库。"]
 	]:
 		var row=_frame(list,Color("20303c"),12);var box=VBoxContainer.new();row.add_child(box)
 		_label(box,entry[0],18,GOLD);var detail=_label(box,entry[1],15,INK);detail.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
@@ -716,6 +741,39 @@ func show_result(won: bool) -> void:
 		if won:game.ended=false;close()
 		elif game.load_game():close(),true)
 	_button(modal_body,"重新开始",func():game.get_tree().reload_current_scene())
+
+func show_day_report(info: Dictionary) -> void:
+	mode="day_report"
+	var s=game.state
+	var night_day=int(info.get("night_day",s.day-1))
+	var kills=int(info.get("kills",0))
+	var first_bonus=int(info.get("first_bonus",0))
+	var clear_bonus=int(info.get("clear_bonus",0))
+	clear_body("第 %d 天 · 阶段结算" % s.day,"第 %d 夜已守住 · 点击按钮后开始第 %d 天" % [night_day,s.day])
+	close_button.visible=false
+	var parts:Array[String]=[]
+	if first_bonus>0:parts.append("首夜奖励 +%d" % first_bonus)
+	if clear_bonus>0:parts.append("清夜奖励 +%d" % clear_bonus)
+	var summary=_frame(modal_body,Color("20303d"),14)
+	var summary_box=VBoxContainer.new();summary.add_child(summary_box);summary_box.add_theme_constant_override("separation",6)
+	_label(summary_box,"昨夜击杀 %d%s" % [kills,("  ·  "+"  ·  ".join(parts)) if not parts.is_empty() else ""],19,GOLD)
+	var forecast=_label(summary_box,"下一夜：%s  ·  预计 %d 只" % [game.night_forecast(),game.night_total_for_day(s.day)],15,INK)
+	forecast.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var objective=_label(summary_box,"阶段目标："+game.stage_objective(),15,TEAL)
+	objective.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var scroll=ScrollContainer.new();modal_body.add_child(scroll);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	var list=VBoxContainer.new();scroll.add_child(list);list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;list.add_theme_constant_override("separation",10)
+	_report_row(list,"营地资源","金币 %d  ·  木材 %d  ·  金属 %d\n食物 %d  ·  淡水 %d  ·  布料 %d  ·  橡胶 %d\n医疗辅料 %d  ·  韧腱 %d  ·  骨甲片 %d" % [s.gold,s.stock.wood,s.stock.metal,s.stock.food,s.stock.water,int(s.stock.get("cloth",0)),int(s.stock.get("rubber",0)),int(s.stock.get("medical",0)),int(s.stock.get("tendon",0)),int(s.stock.get("bone",0))])
+	_report_row(list,"弹药与主角武器","个人：9mm %d / 步枪 %d / 霰弹 %d    仓库：9mm %d / 步枪 %d / 霰弹 %d\n当前武器：%s%s" % [int(s.ammo.get("9mm",0)),int(s.ammo.get("rifle",0)),int(s.ammo.get("shell",0)),int(s.warehouse_ammo.get("9mm",0)),int(s.warehouse_ammo.get("rifle",0)),int(s.warehouse_ammo.get("shell",0)),("应急撬棍" if s.current_weapon=="melee" else "%s %d级" % [Catalog.WEAPONS[s.current_weapon].name,int(s.levels.get(s.current_weapon,1))]),"（为主角额外战力，升级可继续强化）" if s.current_weapon!="melee" else ""])
+	_report_row(list,"人员与营地","居民 %d / %d 床位  ·  步枪手 %d  ·  机枪手 %d  ·  普通幸存者 %d\n营地 %d×%d  ·  核心 %d%%  ·  自动维修 %s" % [s.residents.size(),s.beds,s.count_role("rifleman"),s.count_role("gunner"),s.count_role("civilian"),int(s.safe_half()*2),int(s.safe_half()*2),int(s.core_hp/10),("已开启" if game._has_repair_station() and s.auto_repair_enabled else "未开启" if game._has_repair_station() else "未建造")])
+	_report_row(list,"阶段提示",game.stage_objective()+"\n"+str(info.get("supply_note",""))+("\n"+str(info.get("auto_deposited","")) if not str(info.get("auto_deposited","")).is_empty() else ""))
+	_button(modal_body,"进入第 %d 天" % s.day,close,true)
+
+func _report_row(parent: Node, title: String, detail: String) -> void:
+	var panel=_frame(parent,Color("1c2d38"),13)
+	var box=VBoxContainer.new();panel.add_child(box);box.add_theme_constant_override("separation",5)
+	_label(box,title,17,GOLD)
+	var text=_label(box,detail,15,INK);text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 
 func _grid(parent: Node, columns: int) -> GridContainer:
 	var scroll=ScrollContainer.new();parent.add_child(scroll);scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED

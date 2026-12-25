@@ -1,0 +1,42 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS dawn advances to the next day
+PASS day two clear bonus is 140 gold
+PASS night clear opens the day report modal
+PASS day report shows data and next-day button
+PASS next-day button closes the report and starts the day
+PASS breached infected prioritise the nearest survivor
+PASS survivor dies and the infected remains alive
+PASS without survivors the infected attacks the player
+PASS infected does not despawn after reaching its target
+PASS day five walker HP scales to 1.08
+PASS active cap pauses spawning without removing live infected
+PASS player death ends the run immediately
+PASS rifleman does not fire on first sight
+PASS rifleman fires after the aim delay
+PASS rifleman shot interval is at least two seconds
+PASS individual guard patrol side moves the route
+PASS Shift press enables running
+PASS second Shift press returns to walking
+PASS running cannot be enabled without stamina
+PASS food recycling sells up to 20 food for 10 gold
+PASS water recycling sells up to 20 water for 5 gold
+PASS food and water recycling respect daily caps
+PASS daily recycling caps reject extra food and water
+PASS player weapon upgrade remains available as extra power
+PASS emergency repair kit can be bought
+PASS repair kit restores a damaged wall near the player
+PASS lumber shed can be built after camp level one
+PASS civilian can be assigned to the lumber shed
+PASS lumber shed produces wood at dawn
+PASS day two creates two daily supply caches
+PASS day five creates three daily supply caches
+PASS day eight creates four daily supply caches
+PASS daily supply separates food/water from building materials
+PASS daily supply keeps food flat and raises wood
+PASS first runner guarantees a material drop
+PASS uncollected kill drop is auto-deposited at dawn
+PASS three dry runner kills force a material drop
+PASS day three gang has five raiders and one grenadier
+PASS day ten gang has twelve raiders and three grenadiers
+V052 OPTIMIZATION: 0 failures

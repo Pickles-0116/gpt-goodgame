@@ -79,9 +79,9 @@ func run() -> void:
 	check(s.gold==500 and s.wood_packs_today==2,"R6 daily wood pack limit stops the third purchase")
 	# R3 方向排程与预报
 	s.day=2;s.phase="day";s.night_side_choice="east";g.night_sides=[]
-	check("东北" in g.night_forecast(),"R3 day two east forecast is north-east")
+	check("北侧 + 东侧（两路）" in g.night_forecast(),"R3 day two east forecast lists north and east")
 	s.night_side_choice="west"
-	check("西北" in g.night_forecast(),"R3 day two west forecast is north-west")
+	check("北侧 + 西侧（两路）" in g.night_forecast(),"R3 day two west forecast lists north and west")
 	s.day=3
 	check("南" not in g.night_forecast() and "北 / 东 / 西" in g.night_forecast(),"R3 day three has no south side")
 	s.day=4
@@ -114,7 +114,7 @@ func run() -> void:
 	empty_enemies(g)
 	# R4 帮派编制与毒气
 	s.day=3;s.phase="day";g.street.clear_raiders();g.street.generated_day=0;g.street.prepare_day()
-	check(g.street.raiders.size()==6 and g.street._grenadier_count()==2,"R4 day three has six raiders and two grenadiers")
+	check(g.street.raiders.size()==5 and g.street._grenadier_count()==1,"R4 day three has five raiders and one grenadier")
 	g.street.clear_raiders();g.street.generated_day=s.day
 	var r=g.street._spawn(Vector3(0,0,10),[Vector3(0,0,10)],0,"hunter")
 	r["grenadier"]=true;r["gas_left"]=1;r["gas_cooldown"]=0.0

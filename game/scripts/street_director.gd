@@ -7,6 +7,11 @@ const ROUTES=[
 	[Vector3(-22,0,16),Vector3(-22,0,36),Vector3(-18,0,36),Vector3(-18,0,16)],
 	[Vector3(22,0,32),Vector3(22,0,45),Vector3(18,0,45),Vector3(18,0,32)]
 ]
+const CLUSTER_SITES=[
+	Vector3(28,0,43),Vector3(-28,0,42),Vector3(41,0,27),Vector3(41,0,-27),
+	Vector3(27,0,-43),Vector3(-27,0,-43),Vector3(-43,0,-25),Vector3(-43,0,18),
+	Vector3(-20,0,44),Vector3(9,0,45),Vector3(-41,0,-41),Vector3(39,0,39)
+]
 var game
 var raiders: Array=[]
 var drops: Array=[]
@@ -20,19 +25,35 @@ func prepare_day() -> void:
 	clear_raiders()
 	generated_day=game.state.day
 	if generated_day<2:return
-	for group in range(2 if generated_day==2 else 3):
-		var role="hunter" if group==0 else "ambush" if group==1 else "hunter"
-		for i in range(2):
-			var route:Array=ROUTES[group]
-			_spawn(route[i*2],route,i*2,role)
-	if generated_day>=3:
-		for index in [0,3]:
-			if index<raiders.size():
-				raiders[index]["grenadier"]=true
-				raiders[index]["gas_left"]=1
-				_decorate_grenadier(raiders[index])
+	var total=mini(12,4+(generated_day-2))
+	var cluster_count=1 if total<=6 else 2
+	var cluster_sizes:Array=[total]
+	if cluster_count==2:
+		var first=clampi(total-6,3,6)
+		cluster_sizes=[first,total-first]
+	var site_indices=[]
+	for index in range(CLUSTER_SITES.size()):
+		if CLUSTER_SITES[index].length()>26.0 and CLUSTER_SITES[index].distance_to(game.player.position)>=18.0:
+			site_indices.append(index)
+	if site_indices.is_empty():
+		for index in range(CLUSTER_SITES.size()): site_indices.append(index)
+	for i in range(site_indices.size()-1,0,-1):
+		var swap_index=game.rng.randi_range(0,i)
+		var swap=site_indices[i];site_indices[i]=site_indices[swap_index];site_indices[swap_index]=swap
+	for cluster in range(cluster_count):
+		var base=game._valid_enemy_position(CLUSTER_SITES[int(site_indices[cluster % site_indices.size()])],0.8)
+		var route:Array=[base,base+Vector3(4,0,0),base+Vector3(4,0,4),base+Vector3(0,0,4)]
+		var role="hunter" if cluster==0 else "ambush"
+		for i in range(int(cluster_sizes[cluster])):
+			var scatter=Vector3(game.rng.randf_range(-2.0,2.0),0,game.rng.randf_range(-2.0,2.0))
+			_spawn(base+scatter,route,0,role)
+	var cap=0 if generated_day<3 else 1 if generated_day<5 else 2 if generated_day<8 else 3
+	for index in range(mini(cap,raiders.size())):
+		raiders[index]["grenadier"]=true
+		raiders[index]["gas_left"]=1
+		_decorate_grenadier(raiders[index])
 	var extra="；其中%d名掷弹手，注意毒气落点" % _grenadier_count() if _grenadier_count()>0 else ""
-	game.ui.toast("街区情报：%d名掠夺者出没，橙色标记为敌对帮派%s；可绕行或战斗搜刮" % [raiders.size(),extra])
+	game.ui.toast("街区情报：%d名掠夺者分%d处活动%s；可绕行或战斗搜刮" % [raiders.size(),cluster_count,extra])
 
 func _grenadier_count() -> int:
 	var count=0
@@ -44,7 +65,11 @@ func _spawn(at: Vector3, route: Array, waypoint: int, role: String="hunter") -> 
 	var node=World.actor(game.world,Color("b67b50"),"raider")
 	at=game._valid_enemy_position(at,0.4);node.position=at;node.rotation.y=0.71
 	World.ring(node,Vector3(0,0.06,0),0.55,Color("e68f5b"))
-	var r={"id":game.enemy_serial,"kind":"raider","hp":72.0,"max_hp":72.0,"pos":at,"node":node,"route":route,"waypoint":waypoint,"cooldown":1.2,"windup":0.0,"aim_pos":at,"alert":false,"role":role,"grenadier":false,"gas_left":0,"gas_cooldown":0.0,"gas_windup":0.0,"gas_target":at,"last_seen":at,"search_target":at,"search_left":0.0,"heard":0.0,"investigate":at}
+	var day_value=game.state.day
+	var hp=minf(120.0,72.0+4.0*float(maxi(0,day_value-2)))
+	var damage=minf(14.0,8.0+float(floor(float(maxi(0,day_value-2))/2.0)))
+	var reward=mini(55,35+2*maxi(0,day_value-2))
+	var r={"id":game.enemy_serial,"kind":"raider","hp":hp,"max_hp":hp,"damage":damage,"reward":reward,"pos":at,"node":node,"route":route,"waypoint":waypoint,"cooldown":1.2,"windup":0.0,"aim_pos":at,"alert":false,"role":role,"grenadier":false,"gas_left":0,"gas_cooldown":0.0,"gas_windup":0.0,"gas_target":at,"last_seen":at,"search_target":at,"search_left":0.0,"heard":0.0,"investigate":at}
 	game.enemy_serial+=1;raiders.append(r)
 	return r
 
@@ -129,7 +154,7 @@ func update(delta: float) -> void:
 				game._tracer(r.pos+Vector3(0,1.1,0),r.aim_pos+Vector3(0,1.1,0),Color("eb986e"))
 				game._sound("shot")
 				if game.player.position.distance_to(r.aim_pos)<1.25 and _visible(r.pos,game.player.position):
-					game.survival.hurt(8,"raider")
+					game.survival.hurt(float(r.get("damage",8.0)),"raider")
 				r.cooldown=2.2
 			r.node.position=r.pos
 			World.animate_actor(r.node,false,delta)
@@ -238,10 +263,11 @@ func damage(r: Dictionary, amount: float) -> void:
 		r.investigate=game.player.position
 		_call_allies(r,game.player.position)
 		return
-	game.state.reward_kill(int(r.id),35)
+	var reward=int(r.get("reward",35))
+	game.state.reward_kill(int(r.id),reward)
 	_spawn_drop(r.pos,{"ammo9":18,"food":2,"metal":2})
 	r.node.queue_free();raiders.erase(r)
-	game.ui.toast("掠夺者被击败 +35金币 · 靠近战利品按 E 搜刮")
+	game.ui.toast("掠夺者被击败 +%d金币 · 靠近战利品按 E 搜刮" % reward)
 
 func _spawn_drop(at: Vector3, loot: Dictionary) -> void:
 	var node=Node3D.new();game.world.add_child(node);node.position=at
@@ -266,7 +292,7 @@ func snapshot() -> Dictionary:
 	var result={"generated_day":generated_day,"raiders":[],"drops":[],"gas_pending":[],"gas_clouds":[]}
 	for r in raiders:
 		var record={}
-		for key in ["id","hp","waypoint","cooldown","windup","alert","role","grenadier","gas_left","gas_cooldown","gas_windup","search_left","grenadier_mark"]:record[key]=r.get(key,false if not key in ["id","hp","waypoint","cooldown","windup","gas_left"] else 0)
+		for key in ["id","hp","damage","reward","waypoint","cooldown","windup","alert","role","grenadier","gas_left","gas_cooldown","gas_windup","search_left","grenadier_mark"]:record[key]=r.get(key,false if not key in ["id","hp","damage","reward","waypoint","cooldown","windup","gas_left"] else 0)
 		record.pos=game._pack_pos(r.pos);record.aim_pos=game._pack_pos(r.aim_pos);record.route=[]
 		record.heard=float(r.get("heard",0.0))
 		record.investigate=game._pack_pos(r.get("investigate",r.pos))
@@ -291,7 +317,7 @@ func restore(data: Dictionary) -> void:
 		var route=[]
 		for at in record.route:route.append(game._unpack_pos(at))
 		var r=_spawn(game._unpack_pos(record.pos),route,int(record.waypoint),str(record.get("role","hunter")))
-		for key in ["id","hp","waypoint","cooldown","windup","alert","grenadier","gas_left","gas_cooldown","gas_windup","search_left"]:
+		for key in ["id","hp","damage","reward","waypoint","cooldown","windup","alert","grenadier","gas_left","gas_cooldown","gas_windup","search_left"]:
 			if record.has(key):r[key]=record.get(key,r[key])
 		r.aim_pos=game._unpack_pos(record.aim_pos) if record.has("aim_pos") else r.aim_pos
 		r.heard=float(record.get("heard",0))

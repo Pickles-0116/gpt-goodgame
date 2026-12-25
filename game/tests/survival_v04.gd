@@ -44,7 +44,7 @@ func run() -> void:
 	check(g.pois[0].loot.is_empty(),"initial container exhausted")
 	g._dawn()
 	var after_dawn=people_waiting()
-	check(after_dawn in [1,2] and g.pois[0].loot.is_empty() and g.survival.caches.size()==1,"day two generates an independent supply cache and limited rescues")
+	check(after_dawn in [1,2] and g.pois[0].loot.is_empty() and g.survival.caches.size()==2,"day two generates two supply caches and limited rescues")
 	s.gold=3000
 	s.stock.wood=50;s.stock.metal=20;s.stock.rubber=6;s.stock.cloth=10;s.stock.medical=8
 	var bench=build("bench",Vector3(6,0,4))
@@ -56,7 +56,7 @@ func run() -> void:
 	var runner=g.enemies[0]
 	g._damage_enemy(runner,1000)
 	g._damage_enemy(runner,1000)
-	check(g.survival.caches.size()==2,"death produces a single material drop")
+	check(g.survival.caches.size()==3,"death produces a material drop on the first runner")
 	g.survival.collect(g.survival.caches.back())
 	s.deposit()
 	check(int(s.stock.tendon)==1 and g.survival.begin_craft("foam",bench),"looted and deposited tendon starts foam crafting")

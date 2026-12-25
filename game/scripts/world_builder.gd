@@ -121,6 +121,14 @@ static func structure(parent: Node3D, id: String, at: Vector3) -> Node3D:
 		for x in [-0.65,0.65]:box(root,Vector3(x,0.22,0),Vector3(0.55,0.18,1.8),Color("707865"))
 	elif id == "house":
 		City.model(root,"building_C_withoutBase",Vector3.ZERO,Vector3(4.7,4.8,4.7),0.0,Color(0.64,0.69,0.7))
+	elif id == "lumber":
+		box(root,Vector3(0,0.12,0),Vector3(2.8,0.24,2.7),Color("4b4e43"))
+		box(root,Vector3(0,1.35,-0.55),Vector3(2.5,0.18,1.8),Color("7b6650"))
+		for x in [-1.05,1.05]:
+			for z in [-1.2,0.65]:box(root,Vector3(x,0.85,z),Vector3(0.17,1.55,0.17),Color("66523e"))
+		for i in range(4):
+			var log=cylinder(root,Vector3(-0.85+i*0.56,0.45,0.2),0.22,1.35,Color("9a7650"))
+			log.rotation.z=PI/2
 	elif id == "farm":
 		box(root, Vector3(0,0.1,0), Vector3(5,0.2,5), Color("534b38"))
 		for x in range(-2,3):

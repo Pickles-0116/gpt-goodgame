@@ -2,7 +2,18 @@ extends RefCounted
 
 const Catalog = preload("res://scripts/catalog.gd")
 const World = preload("res://scripts/world_builder.gd")
-const SUPPLY_SITES = [Vector3(-19,0,-8), Vector3(19,0,9), Vector3(-17,0,21), Vector3(19,0,-19)]
+const SUPPLY_SITES = [
+	Vector3(-19,0,-8), Vector3(19,0,9), Vector3(-17,0,21), Vector3(19,0,-19),
+	Vector3(-14,0,-25), Vector3(4,0,-20), Vector3(-27,0,-29), Vector3(-37,0,-17),
+	Vector3(9,0,-33), Vector3(-5,0,-32), Vector3(39,0,-22), Vector3(36,0,-10),
+	Vector3(37,0,29), Vector3(26,0,32), Vector3(-38,0,29), Vector3(-25,0,18),
+	Vector3(37,0,-43), Vector3(22,0,-42), Vector3(-43,0,1), Vector3(44,0,3)
+]
+const SUPPLY_SITE_NAMES = [
+	"旧街北巷","长街东口","南市集口","旧街东巷","民居后巷","长街南口","超市北巷","市场西口",
+	"警务站南巷","工作站北口","旧水塔西巷","水塔北口","水塔南街","净水站东口","避难所东巷","避难所北口",
+	"仓库南巷","南侧货运口","西侧街口","东侧街口"
+]
 const RESCUE_SITES = ["near_home", "shelter", "depot", "market", "water"]
 const TOXIC_SITE = Vector3(32,0,-29)
 const VENT_SITE = Vector3(39,0,-29)
@@ -21,6 +32,7 @@ var vented = false
 var toxic_open = false
 var hazard: Node3D
 var lights: Array = []
+var supply_history: Array = []
 
 func add_survivor(poi: Dictionary) -> void:
 	var names = ["林舟","许安","陈禾","江岚","沈川","周宁","叶雨","陆然","苏晓","方岑","程林","夏遥"]
@@ -66,15 +78,7 @@ func prepare_day() -> void:
 	for poi in game.pois:
 		if int(poi.people) > 0: places.append(poi.name.substr(3))
 	rescue_note = "求助：" + ("、".join(places) if not places.is_empty() else "暂无新的求助地点")
-	var index = (generated_day-2) % SUPPLY_SITES.size()
-	var need: int = game.state.residents.size()+1
-	var stock = {"food":maxi(6,need), "water":maxi(6,need), "wood":14, "metal":3}
-	if generated_day % 2 == 0:
-		stock.merge({"rubber":4,"cloth":4,"bandage":1})
-	else:
-		stock.merge({"medical":2,"ammo9":18})
-	spawn_cache("supply-%d" % generated_day, game._valid_enemy_position(SUPPLY_SITES[index],0.5), stock,"新到补给")
-	supply_note = "浅蓝点：第%d天新补给" % generated_day
+	_spawn_daily_supplies(generated_day)
 	if generated_day >= 3 and not toxic_open:
 		open_toxic_site()
 
@@ -88,13 +92,120 @@ func spawn_cache(id: String, at: Vector3, loot: Dictionary, title: String) -> vo
 	World.ring(node,Vector3(0,0.07,0),0.87,color)
 	caches.append({"id":id,"pos":at,"loot":loot.duplicate(),"title":title,"node":node})
 
+func _daily_supply_count(day_value: int) -> int:
+	if day_value<=4:return 2
+	if day_value<=7:return 3
+	return 4
+
+func _daily_supply_total(day_value: int) -> Dictionary:
+	var need=int(game.state.residents.size())+1
+	var total={"food":maxi(6,need),"water":maxi(6,need),"cloth":4,"rubber":2,"medical":1}
+	if day_value<=4:
+		total.merge({"wood":20,"metal":4},true)
+	elif day_value<=7:
+		total.merge({"wood":30,"metal":6,"cloth":6,"rubber":4,"medical":2},true)
+	else:
+		total.merge({"wood":40,"metal":8,"cloth":8,"rubber":6,"medical":3},true)
+	return total
+
+func clear_daily_supplies() -> void:
+	for cache in caches.duplicate():
+		if not str(cache.id).begins_with("supply-"): continue
+		if is_instance_valid(cache.get("node")):cache.node.queue_free()
+		caches.erase(cache)
+
+func _choose_daily_sites(count: int, day_value: int) -> Array:
+	var blocked={}
+	for entry in supply_history:
+		if int(entry.get("day",0))>=day_value-4:
+			for index in entry.get("sites",[]):blocked[int(index)]=true
+	var available=[]
+	for index in range(SUPPLY_SITES.size()):
+		if not blocked.has(index):available.append(index)
+	for i in range(available.size()-1,0,-1):
+		var j=game.rng.randi_range(0,i)
+		var swap=available[i];available[i]=available[j];available[j]=swap
+	var chosen=available.slice(0,mini(count,available.size()))
+	supply_history.append({"day":day_value,"sites":chosen.duplicate()})
+	while supply_history.size()>4:supply_history.pop_front()
+	return chosen
+
+func _spawn_daily_supplies(day_value: int) -> void:
+	clear_daily_supplies()
+	var total=_daily_supply_total(day_value)
+	var count=_daily_supply_count(day_value)
+	var sites=_choose_daily_sites(count,day_value)
+	count=sites.size()
+	var materials={"wood":int(total.get("wood",0)),"metal":int(total.get("metal",0))}
+	var water_food={"food":int(total.get("food",0)),"water":int(total.get("water",0))}
+	var misc={"cloth":int(total.get("cloth",0)),"rubber":int(total.get("rubber",0)),"medical":int(total.get("medical",0))}
+	var parts:Array=[]
+	if count<=2:
+		var building=materials.duplicate()
+		building.merge(misc,true)
+		parts=[building,water_food]
+	else:
+		parts=[materials,water_food]
+		parts.append_array(_split_supply_part(misc,count-2))
+	for i in range(mini(count,parts.size())):
+		var part:Dictionary=parts[i]
+		if part.is_empty():continue
+		var title="建材补给"
+		if part.has("food") or part.has("water"):
+			title="食水补给"
+		elif not (part.has("wood") or part.has("metal")):
+			title="医疗/杂项补给"
+		elif part.has("cloth") or part.has("rubber") or part.has("medical"):
+			title="建材/杂项补给"
+		var site_index=int(sites[i])
+		var site_name=SUPPLY_SITE_NAMES[site_index] if site_index<SUPPLY_SITE_NAMES.size() else "街区"
+		spawn_cache("supply-%d-%d" % [day_value,i],game._valid_enemy_position(SUPPLY_SITES[site_index],0.5),part,"第%d天 %s · %s" % [day_value,site_name,title])
+	supply_note="浅蓝点：第%d天新补给 ×%d" % [day_value,count]
+
+func _split_supply_part(source: Dictionary, count: int) -> Array:
+	var parts:Array=[]
+	var divisor=maxi(1,count)
+	for i in range(divisor):
+		var part={}
+		for key in source.keys():
+			var amount=int(source[key])
+			var share=int(amount/divisor)+(1 if i<amount%divisor else 0)
+			if share>0:part[key]=share
+		parts.append(part)
+	return parts
+
 func enemy_drop(enemy: Dictionary) -> void:
-	if enemy.kind == "runner":
-		spawn_cache("kill-%d" % int(enemy.id),enemy.pos,{"tendon":1},"跑者韧腱")
-	elif enemy.kind == "brute":
-		spawn_cache("kill-%d" % int(enemy.id),enemy.pos,{"bone":2},"破墙者骨甲片")
-	elif enemy.kind == "armored" and game.rng.randf() < 0.5:
-		spawn_cache("kill-%d" % int(enemy.id),enemy.pos,{"bone":1},"护甲感染者骨甲片")
+	var kind=str(enemy.kind)
+	var chance={"runner":0.40,"brute":0.65,"armored":0.35}
+	if not chance.has(kind): return
+	var first_key="drop_first_"+kind
+	var dry_key="drop_dry_"+kind
+	var completed=game.state.completed
+	var is_first=not bool(completed.get(first_key,false))
+	var dry=int(completed.get(dry_key,0))
+	var should_drop=is_first or dry>=3 or game.rng.randf()<float(chance[kind])
+	if not should_drop:
+		completed[dry_key]=dry+1
+		return
+	completed[first_key]=true
+	completed[dry_key]=0
+	var loot={"tendon":1} if kind=="runner" else {"bone":1}
+	var title="跑者韧腱" if kind=="runner" else "破墙者骨甲片" if kind=="brute" else "护甲感染者骨甲片"
+	spawn_cache("kill-%d" % int(enemy.id),enemy.pos,loot,title)
+
+func auto_collect_kill_drops() -> String:
+	var totals={}
+	for cache in caches.duplicate():
+		if not str(cache.id).begins_with("kill-"): continue
+		for id in cache.loot.keys():
+			totals[id]=int(totals.get(id,0))+int(cache.loot[id])
+			game.state.stock[id]=int(game.state.stock.get(id,0))+int(cache.loot[id])
+		if is_instance_valid(cache.get("node")):cache.node.queue_free()
+		caches.erase(cache)
+	if totals.is_empty(): return ""
+	var parts=[]
+	for id in totals: parts.append("%s +%d" % [Catalog.RES_NAMES.get(id,id),int(totals[id])])
+	return "黎明自动入库："+" / ".join(parts)
 
 func collect(cache: Dictionary) -> void:
 	var gained: Array[String] = []
@@ -441,7 +552,7 @@ func update(delta: float) -> void:
 			lights.erase(light)
 
 func snapshot() -> Dictionary:
-	var data = {"serial":serial,"generated_day":generated_day,"supply_note":supply_note,"rescue_note":rescue_note,"health":health,"treatment":treatment,"craft":craft,"vented":vented,"toxic_open":toxic_open,"caches":[],"lights":[]}
+	var data = {"serial":serial,"generated_day":generated_day,"supply_note":supply_note,"rescue_note":rescue_note,"health":health,"treatment":treatment,"craft":craft,"vented":vented,"toxic_open":toxic_open,"supply_history":supply_history.duplicate(true),"caches":[],"lights":[]}
 	for cache in caches:
 		data.caches.append({"id":cache.id,"pos":game._pack_pos(cache.pos),"loot":cache.loot,"title":cache.title})
 	for light in lights:
@@ -458,6 +569,7 @@ func restore(data: Dictionary) -> void:
 	craft=data.get("craft",{})
 	vented=bool(data.get("vented",false))
 	toxic_open=bool(data.get("toxic_open",false))
+	supply_history=data.get("supply_history",[]).duplicate(true)
 	for cache in data.get("caches",[]): spawn_cache(cache.id,game._unpack_pos(cache.pos),cache.loot,cache.title)
 	for light in data.get("lights",[]): deploy_flare(game._unpack_pos(light.pos),float(light.left))
 	show_hazard()

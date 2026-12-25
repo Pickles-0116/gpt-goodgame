@@ -23,7 +23,8 @@ const BUILDINGS = {
 	"house": {"name":"幸存者住所", "price":180, "wood":20, "metal":0, "hp":400.0, "size":Vector2(5,5), "desc":"居民床位 +4"},
 	"farm": {"name":"种植农田", "price":200, "wood":20, "metal":0, "hp":300.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4食物"},
 	"water": {"name":"净水工作站", "price":220, "wood":15, "metal":5, "hp":350.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4淡水"},
-	"repair": {"name":"自动维修站", "price":120, "wood":10, "metal":0, "hp":300.0, "size":Vector2(3,3), "desc":"空闲时自动修补安全区内的围墙与城门；每4秒最多75点，消耗10金币和1木材"}
+	"repair": {"name":"自动维修站", "price":120, "wood":10, "metal":0, "hp":300.0, "size":Vector2(3,3), "desc":"空闲时自动修补安全区内的围墙与城门；每4秒最多75点，消耗10金币和1木材"},
+	"lumber": {"name":"伐木棚", "price":220, "wood":16, "metal":4, "hp":260.0, "size":Vector2(3,3), "desc":"营地一级后解锁；2个岗位，每位在岗居民每天产出5木材，不产食物或淡水"}
 }
 const CAMP_LEVELS = [
 	{"name":"初始营地", "half":17.0, "price":0, "wood":0, "metal":0},
@@ -32,6 +33,7 @@ const CAMP_LEVELS = [
 ]
 const METAL_SELL_PRICE = 4
 const WOOD_PACK = {"amount":10, "price":80, "daily":2}
+const REPAIRKIT = {"price":80, "daily":2}
 const STACK = {"food":6, "water":6, "wood":10, "metal":5, "trap":2, "foam":2, "repairkit":2, "cloth":10, "rubber":10, "tendon":5, "bone":5, "medical":5}
 const RES_NAMES = {"food":"食物", "water":"淡水", "wood":"木材", "metal":"废金属", "grenade":"手雷", "trap":"爆破陷阱", "foam":"缠绕陷阱", "repairkit":"加固包", "medkit":"医疗包", "ammo9":"9mm子弹", "ammo_rifle":"步枪子弹", "ammo_shell":"霰弹", "cloth":"布料", "rubber":"橡胶", "tendon":"跑者韧腱", "bone":"破墙者骨甲片", "medical":"医疗辅料", "plate":"复合护板", "bandage":"绷带", "hemostat":"止血包", "cleanser":"消毒用品", "painkiller":"止痛药", "antibiotic":"抑菌药", "antidote":"解毒剂", "meal":"熟食餐", "flare":"信号棒"}
 const LOGISTICS = {
@@ -48,7 +50,7 @@ const LOGISTICS = {
 }
 const RECIPES = {
 	"foam":{"cost":{"cloth":2,"rubber":2,"tendon":1},"amount":1,"seconds":10.0,"detail":"跑者掉韧腱。布料找民居，橡胶找维修厂。"},
-	"plate":{"cost":{"metal":4,"rubber":2,"bone":2},"amount":1,"seconds":15.0,"detail":"破墙者掉骨甲片。靠近围墙在城防改装安装。"},
+	"plate":{"cost":{"metal":4,"rubber":2,"bone":1},"amount":1,"seconds":15.0,"detail":"破墙者掉骨甲片。靠近围墙在城防改装安装。"},
 	"bandage":{"cost":{"cloth":2,"medical":1},"amount":2,"seconds":8.0,"detail":"布料找民居，医疗辅料找警务和医疗补给。"},
 	"meal":{"cost":{"food":2,"water":1,"wood":1},"amount":2,"seconds":8.0,"detail":"恢复体力，并抵扣主角今日一份口粮。"}
 }

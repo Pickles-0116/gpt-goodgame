@@ -30,6 +30,9 @@ var safe_level = 0
 var auto_repair_enabled = true
 var wood_packs_today = 0
 var night_side_choice = ""
+var food_recycled_today = 0
+var water_recycled_today = 0
+var repairkits_today = 0
 
 func buy(id: String, warehouse: bool = false) -> String:
 	if Catalog.WEAPONS.has(id):
@@ -95,6 +98,32 @@ func buy_wood_pack() -> String:
 	gold -= price
 	stock.wood = int(stock.get("wood", 0)) + int(Catalog.WOOD_PACK.amount)
 	wood_packs_today += 1
+	return ""
+
+func recycle_food() -> String:
+	var bundles=mini(10,mini((20-int(food_recycled_today))/2,int(stock.get("food",0))/2))
+	if bundles<=0:return "食物不足或今日回收额度已满"
+	var units=bundles*2
+	stock.food=int(stock.get("food",0))-units
+	food_recycled_today+=units
+	gold+=bundles
+	return ""
+
+func recycle_water() -> String:
+	var bundles=mini(5,mini((20-int(water_recycled_today))/4,int(stock.get("water",0))/4))
+	if bundles<=0:return "淡水不足或今日回收额度已满"
+	var units=bundles*4
+	stock.water=int(stock.get("water",0))-units
+	water_recycled_today+=units
+	gold+=bundles
+	return ""
+
+func buy_repairkit() -> String:
+	if repairkits_today>=int(Catalog.REPAIRKIT.daily):return "今日应急加固包已售罄"
+	var price=int(Catalog.REPAIRKIT.price)
+	if gold<price:return "金币不足，需要 %d" % price
+	gold-=price;repairkits_today+=1
+	items.repairkit=int(items.get("repairkit",0))+1
 	return ""
 
 func expand_camp() -> String:
@@ -199,6 +228,14 @@ func advance_training(delta: float) -> void:
 				person.role = task.role
 				person.training = false
 				person.post = count_role("rifleman") + count_role("gunner") - 1
+				var side_counts=[0,0,0,0]
+				for other in residents:
+					if other.id==person.id or other.role=="civilian": continue
+					side_counts[clampi(int(other.get("patrol_side",0)),0,3)]+=1
+				var chosen_side=0
+				for side in range(1,4):
+					if side_counts[side]<side_counts[chosen_side]:chosen_side=side
+				person["patrol_side"]=chosen_side
 		training.erase(task)
 
 func remove_resident(person: Dictionary) -> void:
@@ -211,17 +248,18 @@ func remove_resident(person: Dictionary) -> void:
 func _preserve_work(person: Dictionary) -> void:
 	if not person.has("production"): person["production"] = {}
 	var work = float(person.get("work", 0.0))
-	if work > 0 and person.job in ["farm", "water"]:
+	if work > 0 and person.job in ["farm", "water", "wood"]:
 		person.production[person.job] = float(person.production.get(person.job, 0.0)) + work
 	person["work"] = 0.0
 
 func reconcile_jobs() -> void:
-	var capacity = {"farm":0, "water":0}
+	var capacity = {"farm":0, "water":0, "wood":0}
 	for b in buildings:
 		if capacity.has(b.id) and float(b.get("hp", 0)) > 0: capacity[b.id] += 2
+		if b.id=="lumber" and float(b.get("hp",0))>0:capacity["wood"]+=2
 	for person in residents:
 		_preserve_work(person)
-		if not person.job in ["farm", "water"]: continue
+		if not person.job in ["farm", "water", "wood"]: continue
 		if person.role != "civilian" or person.training or capacity[person.job] <= 0:
 			person.job = "idle"
 		else: capacity[person.job] -= 1
@@ -229,8 +267,11 @@ func reconcile_jobs() -> void:
 func advance_work(delta: float) -> void:
 	reconcile_jobs()
 	for person in residents:
-		if person.job in ["farm", "water"] and not person.has("care"):
+		if person.has("care"): continue
+		if person.job in ["farm", "water"]:
 			person.production[person.job] = minf(4.0, float(person.production.get(person.job, 0.0)) + delta / 60.0)
+		elif person.job=="wood":
+			person.production["wood"] = minf(5.0, float(person.production.get("wood", 0.0)) + delta * 5.0 / 240.0)
 
 func bag_slots(candidate = null) -> int:
 	if candidate == null:
@@ -304,9 +345,9 @@ func pay_build(id: String) -> String:
 	return ""
 
 func assign_job(job: String) -> String:
-	if not job in ["farm", "water"]: return "未知生产岗位"
+	if not job in ["farm", "water", "wood"]: return "未知生产岗位"
 	reconcile_jobs()
-	var valid_building = "farm" if job == "farm" else "water"
+	var valid_building = "farm" if job == "farm" else "water" if job == "water" else "lumber"
 	var capacity = 0
 	for b in buildings:
 		if b.id == valid_building and float(b.get("hp", 1)) > 0:
@@ -323,7 +364,7 @@ func assign_job(job: String) -> String:
 	return "没有待命普通幸存者"
 
 func assign_person_job(person_id: int, job: String) -> String:
-	if not job in ["idle","farm","water"]: return "未知岗位"
+	if not job in ["idle","farm","water","wood"]: return "未知岗位"
 	reconcile_jobs()
 	var person={}
 	for resident in residents:
@@ -331,8 +372,9 @@ func assign_person_job(person_id: int, job: String) -> String:
 	if person.is_empty() or person.role!="civilian" or person.training or person.has("care"): return "只能调度未在训练或护理的普通居民"
 	if job!="idle":
 		var capacity=0;var occupied=0
+		var building_id="lumber" if job=="wood" else job
 		for b in buildings:
-			if b.id==job and float(b.get("hp",0))>0:capacity+=2
+			if b.id==building_id and float(b.get("hp",0))>0:capacity+=2
 		for resident in residents:
 			if resident.id!=person_id and resident.job==job:occupied+=1
 		if occupied>=capacity:return "请先在 B 建造相应生产设施，每处提供2个岗位"
@@ -346,6 +388,7 @@ func dawn() -> void:
 		_preserve_work(person)
 		stock.food += int(floor(float(person.production.get("farm", 0.0)) * efficiency))
 		stock.water += int(floor(float(person.production.get("water", 0.0)) * efficiency))
+		stock.wood += int(floor(float(person.production.get("wood", 0.0)) * efficiency))
 		person.production.clear()
 	var need = residents.size() + 1
 	var food_need = need - int(completed.get("meal_day",0) == day)
@@ -359,10 +402,13 @@ func dawn() -> void:
 	phase = "day"
 	day_time = 240.0
 	wood_packs_today = 0
+	food_recycled_today = 0
+	water_recycled_today = 0
+	repairkits_today = 0
 
 func snapshot() -> Dictionary:
 	var data = {}
-	for key in ["gold","day","phase","hp","core_hp","day_time","stock","bag","items","ammo","warehouse_ammo","weapons","levels","clips","current_weapon","residents","training","rewarded","completed","buildings","beds","shortage","total_kills","next_resident_id","world_save","safe_level","auto_repair_enabled","wood_packs_today","night_side_choice"]:
+	for key in ["gold","day","phase","hp","core_hp","day_time","stock","bag","items","ammo","warehouse_ammo","weapons","levels","clips","current_weapon","residents","training","rewarded","completed","buildings","beds","shortage","total_kills","next_resident_id","world_save","safe_level","auto_repair_enabled","wood_packs_today","night_side_choice","food_recycled_today","water_recycled_today","repairkits_today"]:
 		data[key] = get(key)
 	return data.duplicate(true)
 
@@ -372,11 +418,14 @@ func restore(data: Dictionary) -> void:
 	auto_repair_enabled = bool(data.get("auto_repair_enabled", true))
 	wood_packs_today = int(data.get("wood_packs_today", 0))
 	night_side_choice = str(data.get("night_side_choice", ""))
+	food_recycled_today = int(data.get("food_recycled_today", 0))
+	water_recycled_today = int(data.get("water_recycled_today", 0))
+	repairkits_today = int(data.get("repairkits_today", 0))
 	for key in snapshot():
 		if data.has(key):
 			set(key, data[key])
 	# JSON represents every number as a float; identifiers feed integer arithmetic.
-	for key in ["gold","day","beds","shortage","total_kills","next_resident_id","safe_level","wood_packs_today"]: set(key, int(get(key)))
+	for key in ["gold","day","beds","shortage","total_kills","next_resident_id","safe_level","wood_packs_today","food_recycled_today","water_recycled_today","repairkits_today"]: set(key, int(get(key)))
 	safe_level = clampi(safe_level, 0, Catalog.CAMP_LEVELS.size() - 1)
 	for person in residents:
 		for key in ["id","post","clip"]: person[key] = int(person[key])
@@ -402,7 +451,7 @@ func load_from(path: String = "user://emberhold_save.json") -> bool:
 	return true
 
 func _valid_snapshot(data: Dictionary) -> bool:
-	var optional = ["safe_level","auto_repair_enabled","wood_packs_today","night_side_choice"]
+	var optional = ["safe_level","auto_repair_enabled","wood_packs_today","night_side_choice","food_recycled_today","water_recycled_today","repairkits_today"]
 	for key in snapshot():
 		if not data.has(key):
 			if key in optional: continue

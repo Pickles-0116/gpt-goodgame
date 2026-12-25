@@ -38,7 +38,7 @@ func run() -> void:
 	var enemy=g._spawn_enemy("walker",Vector3(5,0,-5))
 	var target=g._defense_target(guard.node.position,18.0,Vector3(-0.7,0,-0.7),true)
 	check(not target.is_empty(),"rifleman any-direction target includes old back cone")
-	g._update_residents(0.1)
+	g._update_residents(0.8)
 	check(int(person.clip)<clip_before or enemy.hp<60.0,"rifleman fires at an enemy outside the old forward cone")
 	g._damage_enemy(enemy,1000)
 	s.ammo.rifle=40;s.warehouse_ammo.rifle=5

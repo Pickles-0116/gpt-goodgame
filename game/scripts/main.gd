@@ -49,7 +49,7 @@ var construction: Array = []
 var camera_distance = 33.0
 var sounds = {}
 var rng = RandomNumberGenerator.new()
-const VERSION = "0.5.1"
+const VERSION = "0.5.2"
 const LEGACY_SAVE = "user://emberhold_save.json"
 const CURRENT_SAVE = "user://emberhold_04.json"
 var save_path = CURRENT_SAVE
@@ -58,6 +58,7 @@ var search_active=false
 var repair_cooldown=0.0
 var dodge_cooldown=0.0
 var crouching=false
+var sprint_toggled=false
 var pointer_position=Vector2(720,450)
 const CAMERA_OFFSET=Vector3(24,30,28)
 const COLLISION_CELL=6.0
@@ -71,6 +72,7 @@ const GUARD_PATROLS=[
 	[Vector3(-10.5,0,10.5),Vector3(-2.5,0,10.5)],
 	[Vector3(10.5,0,10.5),Vector3(2.5,0,10.5)]
 ]
+const GUARD_SIDE_ROUTES=[[0,1],[2,5],[3,4],[6,7]]
 var static_grid={}
 var structure_grid={}
 var indexed_obstacles=-1
@@ -81,6 +83,9 @@ var night_sides:Array=[]
 var spawned_armored=0
 var spawned_cyst=0
 var safe_zone_visual:Node3D
+var last_night_kills=0
+var last_clear_bonus=0
+var last_first_bonus=0
 
 func _ready() -> void:
 	Engine.max_fps=120
@@ -94,7 +99,7 @@ func _ready() -> void:
 	_make_sounds()
 	ui=HUD.new();ui.game=self;add_child(ui)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
-	DisplayServer.window_set_title("余烬围城 · 营地优化 0.5.1")
+	DisplayServer.window_set_title("余烬围城 · 营地优化 0.5.2")
 	if not "--smoke" in OS.get_cmdline_user_args():
 		ui.show_intro()
 
@@ -177,8 +182,8 @@ func _night_preview_sides() -> Array:
 func _sides_text(sides: Array) -> String:
 	if sides.size()<=1: return "北侧"
 	if sides.size()>=4: return "四向"
-	if sides.size()==2 and int(sides[0])==0 and int(sides[1])==1: return "北 + 东（东北）"
-	if sides.size()==2 and int(sides[0])==0 and int(sides[1])==2: return "北 + 西（西北）"
+	if sides.size()==2 and int(sides[0])==0 and int(sides[1])==1: return "北侧 + 东侧（两路）"
+	if sides.size()==2 and int(sides[0])==0 and int(sides[1])==2: return "北侧 + 西侧（两路）"
 	var names=["北","东","西","南"]
 	var parts:Array[String]=[]
 	for side in sides: parts.append(names[int(side)])
@@ -272,6 +277,37 @@ func transfer_ammo_to_warehouse(ammo_type: String, amount: int = -1) -> void:
 	var names={"9mm":"9mm","rifle":"步枪弹","shell":"霰弹"}
 	ui.toast("已转入公共仓库：%s ×%d" % [names.get(ammo_type,ammo_type),moved])
 
+func recycle_food() -> void:
+	var before=int(state.stock.get("food",0))
+	var err=state.recycle_food()
+	if not err.is_empty():
+		ui.toast(err);return
+	ui.toast("回收食物 %d 份 · 金币 +%d" % [before-int(state.stock.get("food",0)),int(state.gold)])
+
+func recycle_water() -> void:
+	var before=int(state.stock.get("water",0))
+	var err=state.recycle_water()
+	if not err.is_empty():
+		ui.toast(err);return
+	ui.toast("回收淡水 %d 份 · 金币 +%d" % [before-int(state.stock.get("water",0)),int(state.gold)])
+
+func buy_repairkit() -> void:
+	var err=state.buy_repairkit()
+	if not err.is_empty():
+		ui.toast(err);return
+	ui.toast("应急加固包 +1 · 今日剩余 %d 个" % (int(Catalog.REPAIRKIT.daily)-state.repairkits_today))
+
+func _try_use_repairkit() -> bool:
+	if int(state.items.get("repairkit",0))<=0: return false
+	var wall=_nearest_wall(3.0)
+	if wall.is_empty() or float(wall.hp)>=float(wall.max_hp): return false
+	state.items.repairkit=int(state.items.get("repairkit",0))-1
+	var before=float(wall.hp)
+	wall.hp=minf(float(wall.max_hp),float(wall.hp)+150.0)
+	wall["hit_time"]=simulation_time
+	ui.toast("应急加固：%s %d → %d" % [Catalog.BUILDINGS.get(wall.id,Catalog.BUILDINGS["wall"]).name,int(before),int(wall.hp)])
+	return true
+
 func _physics_process(delta: float) -> void:
 	if ui==null or ui.is_open or ended: return
 	if not build_mode.is_empty():
@@ -330,6 +366,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not ui.is_open: ui.show_result(ui.result_won)
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if ui.is_open and ui.mode=="day_report": return
 		if event.keycode==KEY_P:
 			if ui.is_open and ui.mode=="shop": ui.close()
 			else: ui.show_shop()
@@ -356,13 +393,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				if state.phase=="day": ui.show_night_confirmation()
 			KEY_R:
 				if not build_mode.is_empty(): build_vertical=not build_vertical
-				else: _reload()
+				else:
+					if not _try_use_repairkit(): _reload()
 			KEY_G: _throw_grenade()
 			KEY_Q: _heal()
 			KEY_M: ui.show_medical()
 			KEY_C:
 				crouching=not crouching
+				if crouching:sprint_toggled=false
 				ui.toast("蹲行 · 帮派更难发现你" if crouching else "已站起")
+			KEY_SHIFT:
+				if crouching:
+					ui.toast("蹲行中不能切换奔跑")
+				elif sprint_toggled:
+					sprint_toggled=false;ui.toast("已切回步行")
+				elif stamina<=0:
+					sprint_toggled=false;ui.toast("体力不足，无法进入奔跑")
+				else:
+					sprint_toggled=true;ui.toast("已切换奔跑 · 再按 Shift 回步行")
 			KEY_V:
 				if int(state.items.get("flare",0))>0:
 					state.items.flare-=1
@@ -410,12 +458,14 @@ func _update_aim() -> void:
 func _move_player(delta: float) -> void:
 	var axis=Input.get_vector("move_left","move_right","move_up","move_down")
 	var move=Vector3(axis.x,0,axis.y).normalized().rotated(Vector3.UP,camera.rotation.y)
-	var running=not crouching and Input.is_action_pressed("sprint") and stamina>0 and move.length()>0 and not Input.is_action_pressed("primary_fire")
+	var running=not crouching and sprint_toggled and stamina>0 and move.length()>0 and not Input.is_action_pressed("primary_fire")
 	var speed=8.0 if running else 5.6
 	if crouching: speed*=0.64
 	if running and survival.health.pain>0 and survival.health.suppressed_pain<=0: speed*=0.9
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): speed*=0.7
 	stamina=clampf(stamina+(-20.0 if running else 15.0)*delta,0,100)
+	if sprint_toggled and stamina<=0:
+		sprint_toggled=false;ui.toast("体力耗尽，已切回步行")
 	var step=move*speed*delta
 	var next=player.position+Vector3(step.x,0,0)
 	if not _blocked(next,0.38,true,true): player.position=next
@@ -548,7 +598,7 @@ func _update_interaction(delta: float) -> void:
 			if pressed:
 				nearest.open=not nearest.open;nearest.node.position.y=-1.5 if nearest.open else 0
 		else:
-			interaction_hint="墙体 %d / %d    按住 [E] 修复  ·  [P] 强化与安装自动火力" % [int(nearest.hp),int(nearest.max_hp)]
+			interaction_hint="墙体 %d / %d    按住 [E] 修复  ·  [R] 应急加固包 %d  ·  [P] 强化与安装自动火力" % [int(nearest.hp),int(nearest.max_hp),int(state.items.get("repairkit",0))]
 			if holding and nearest.hp<nearest.max_hp and repair_cooldown<=0:
 				if state.gold>=10 and state.stock.wood>=1:
 					state.gold-=10;state.stock.wood-=1;nearest.hp=minf(nearest.max_hp,nearest.hp+75);repair_cooldown=0.65
@@ -656,10 +706,6 @@ func _update_followers(delta: float) -> void:
 		else:
 			_face_idle(npc,delta)
 		World.animate_actor(npc,direction.length()>1.1,delta)
-		if state.phase=="night":
-			for enemy in enemies:
-				if enemy.pos.distance_to(npc.position)<1.1 and enemy.cooldown<=0:
-					f["hp"]=float(f.get("hp",80))-float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=float(Catalog.ENEMIES[enemy.kind].get("interval",1.0))
 		if float(f.get("hp",80))<=0:
 			state.completed["gone/"+str(f.get("survivor_id",""))]=true
 			f.node.queue_free();followers.erase(f);ui.toast("一位护送中的幸存者遇难")
@@ -694,15 +740,32 @@ func begin_night() -> void:
 	street.clear_raiders()
 	night_sides=state.scheduled_night_sides().duplicate()
 	spawned_armored=0;spawned_cyst=0
-	night_total=12 if state.day==1 else 24 if state.day==2 else mini(36+(state.day-3)*6,72)
+	night_total=night_total_for_day(state.day)
 	spawn_left=night_total;spawn_timer=2.5
 	_apply_phase_lighting()
 	ui.toast("第%d夜 · %d个目标 · %s" % [state.day,night_total,night_forecast()])
 	_sound("alarm")
 
+func night_total_for_day(day_value: int) -> int:
+	if day_value<=1:return 12
+	if day_value==2:return 24
+	if day_value==3:return 32
+	if day_value==4:return 40
+	if day_value==5:return 44
+	if day_value==6:return 48
+	if day_value==7:return 52
+	return 56
+
+func stage_objective() -> String:
+	if state.day<=1:return "第1天：买枪与弹药，搜旧街民居，修北门，守北侧首夜"
+	if state.day<=4:return "第2—4天：收留并训练2—4名步枪手，尽量四向各一人，备好步枪弹"
+	if state.day<=9:return "第5—9天：升级围墙、装墙载自动机枪、补自动维修站"
+	if state.day<=14:return "第10—14天：继续加固防线、补弹药与维修；设施升级和最终战役在后续版本"
+	return "第15天以后：继续守城；最终Boss战役在后续版本"
+
 func _update_night(delta: float) -> void:
 	spawn_timer-=delta
-	if spawn_left>0 and spawn_timer<=0 and enemies.size()<80:
+	if spawn_left>0 and spawn_timer<=0 and enemies.size()<32:
 		_spawn_enemy();spawn_left-=1
 		var group_size=4 if state.day==1 else 8 if state.day==2 else 12
 		spawn_timer=3.0 if state.day==1 else 2.0
@@ -729,6 +792,7 @@ func _spawn_enemy(kind_override: String = "", position_override = null) -> Dicti
 			if state.day>=5 and kind=="walker" and spawned_armored<4 and rng.randf()<0.08: kind="armored"
 			if state.day>=6 and kind=="walker" and spawned_cyst<3 and rng.randf()<0.07: kind="cyst"
 	var d=Catalog.ENEMIES[kind]
+	var hp=float(d.hp)*_enemy_hp_multiplier()
 	var sides=_night_preview_sides()
 	if sides.is_empty(): sides=[0]
 	var side=int(sides[0]) if sides.size()==1 else int(sides[rng.randi_range(0,sides.size()-1)])
@@ -742,7 +806,7 @@ func _spawn_enemy(kind_override: String = "", position_override = null) -> Dicti
 	var node_kind=kind if kind in ["brute","runner","armored","cyst"] else "zombie"
 	var node=World.actor(world,Color(d.color),node_kind)
 	node.position=pos;node.rotation.y=0.71
-	var e={"id":enemy_serial,"kind":kind,"hp":float(d.hp),"max_hp":float(d.hp),"pos":pos,"node":node,"cooldown":0.0,"windup":0.0,"aim_pos":pos,"avoid_side":1 if int(enemy_serial)%2==0 else -1,"avoid_time":0.0}
+	var e={"id":enemy_serial,"kind":kind,"hp":hp,"max_hp":hp,"pos":pos,"node":node,"cooldown":0.0,"windup":0.0,"aim_pos":pos,"avoid_side":1 if int(enemy_serial)%2==0 else -1,"avoid_time":0.0}
 	if kind=="armored": spawned_armored+=1
 	if kind=="cyst": spawned_cyst+=1
 	enemy_serial+=1;enemies.append(e)
@@ -779,6 +843,59 @@ func _recover_enemy(e: Dictionary) -> void:
 	e.pos=_valid_enemy_position(at,0.75 if e.kind=="brute" else 0.45,true)
 	e["progress_origin"]=e.pos;e["stuck_time"]=0.0
 
+func _enemy_hp_multiplier() -> float:
+	if state.day<5:return 1.0
+	return minf(1.80,1.0+0.08*float(state.day-4))
+
+func _enemy_damage_multiplier() -> float:
+	if state.day<=6:return 1.0
+	return minf(1.40,1.0+0.05*float(state.day-6))
+
+func _enemy_breached(e: Dictionary) -> bool:
+	if bool(e.get("breached",false)):return true
+	return absf(e.pos.x)<=12.5 and absf(e.pos.z)<=12.5
+
+func _nearest_survivor_to(at: Vector3, radius: float = 999.0) -> Dictionary:
+	var chosen={}
+	var best=radius
+	for person in state.residents:
+		if float(person.get("hp",0.0))<=0.0: continue
+		if not defenders.has(person.id): continue
+		var actor=defenders[person.id].get("node")
+		if not is_instance_valid(actor): continue
+		var distance=actor.position.distance_to(at)
+		if distance<best:
+			best=distance;chosen={"kind":"resident","pos":actor.position,"node":actor,"person":person}
+	for f in followers:
+		if float(f.get("hp",80.0))<=0.0: continue
+		var node=f.get("node")
+		if not is_instance_valid(node): continue
+		var distance=node.position.distance_to(at)
+		if distance<best:
+			best=distance;chosen={"kind":"follower","pos":node.position,"node":node,"follower":f}
+	return chosen
+
+func _damage_survivor_target(target: Dictionary, amount: float) -> void:
+	if target.is_empty(): return
+	if target.kind=="resident":
+		var person:Dictionary=target.person
+		if not person in state.residents or float(person.get("hp",0.0))<=0.0: return
+		person.hp=float(person.hp)-amount
+		_hurt_flash(target.node)
+		if float(person.hp)<=0.0:
+			state.remove_resident(person)
+			ui.toast("一位居民在守城中牺牲")
+	else:
+		var follower:Dictionary=target.get("follower",{})
+		if follower.is_empty() or not follower in followers: return
+		follower["hp"]=float(follower.get("hp",80.0))-amount
+		_hurt_flash(target.node)
+		if float(follower.get("hp",0.0))<=0.0:
+			state.completed["gone/"+str(follower.get("survivor_id",""))]=true
+			if is_instance_valid(follower.node):follower.node.queue_free()
+			followers.erase(follower)
+			ui.toast("一位护送中的幸存者遇难")
+
 func _update_enemy(e: Dictionary, delta: float) -> void:
 	var previous_position:Vector3=e.pos
 	var d=Catalog.ENEMIES[e.kind]
@@ -787,7 +904,17 @@ func _update_enemy(e: Dictionary, delta: float) -> void:
 	e.cooldown=maxf(0,e.cooldown-delta)
 	var interval=float(d.get("interval",1.0))
 	var target=Vector3(0,0,0)
-	if e.pos.distance_to(player.position)<4.0: target=player.position
+	var target_kind="core"
+	var target_data={}
+	if _enemy_breached(e):
+		e["breached"]=true
+		target_data=_nearest_survivor_to(e.pos)
+		if not target_data.is_empty():
+			target=target_data.pos;target_kind=str(target_data.kind)
+		else:
+			target=player.position;target_kind="player"
+	elif e.pos.distance_to(player.position)<4.0:
+		target=player.position;target_kind="player"
 	var direction=target-e.pos;direction.y=0
 	if float(e.get("windup",0.0))>0.0:
 		e.windup=maxf(0.0,float(e.windup)-delta)
@@ -809,13 +936,16 @@ func _update_enemy(e: Dictionary, delta: float) -> void:
 			World.animate_actor(e.node,false,delta)
 			return
 	var attacking=false
-	if e.pos.distance_to(player.position)<1.1:
+	if target_kind in ["resident","follower"]:
+		if e.pos.distance_to(target)<1.1:
+			attacking=true
+			if e.cooldown<=0:
+				_damage_survivor_target(target_data,float(d.damage)*_enemy_damage_multiplier())
+				e.cooldown=interval
+	if target_kind=="player" and e.pos.distance_to(player.position)<1.1:
 		attacking=true
-		if e.cooldown<=0: survival.hurt(float(d.damage),e.kind);e.cooldown=interval
-	elif e.pos.length()<3.4:
-		attacking=true
-		if e.cooldown<=0: state.core_hp-=float(d.wall_damage);e.cooldown=interval;ui.toast("警报：核心正在受到攻击！")
-	else:
+		if e.cooldown<=0: survival.hurt(float(d.damage)*_enemy_damage_multiplier(),e.kind);e.cooldown=interval
+	if not attacking:
 		var speed=float(d.speed)
 		for trap in traps:
 			if trap.kind=="foam" and trap.active and e.pos.distance_to(trap.pos)<3:
@@ -850,7 +980,7 @@ func _update_enemy(e: Dictionary, delta: float) -> void:
 					e.windup=1.2;e["windup_kind"]="wall";e.aim_pos=blocked_wall.pos
 				else:
 					var resistance=0.75 if e.kind=="brute" and blocked_wall.get("plated",false) else 1.0
-					blocked_wall.hp-=float(d.wall_damage)*resistance;e.cooldown=interval
+					blocked_wall.hp-=float(d.wall_damage)*resistance*_enemy_damage_multiplier();e.cooldown=interval
 					blocked_wall["hit_time"]=simulation_time
 					blocked_wall.node.scale.y=maxf(0.75,float(blocked_wall.hp)/float(blocked_wall.max_hp)*0.25+0.75)
 					if blocked_wall.hp<=0: _destroy_structure(blocked_wall)
@@ -892,17 +1022,18 @@ func _line_clear(from: Vector3, to: Vector3) -> bool:
 func _cyst_target(e: Dictionary) -> Dictionary:
 	var d=Catalog.ENEMIES[e.kind]
 	var reach=float(d.get("range",10.0))
+	if _enemy_breached(e):
+		var survivor=_nearest_survivor_to(e.pos)
+		if not survivor.is_empty() and survivor.pos.distance_to(e.pos)<=reach and _line_clear(e.pos,survivor.pos):
+			return {"kind":"survivor","pos":survivor.pos}
 	if e.pos.distance_to(player.position)<=reach and _line_clear(e.pos,player.position):
 		return {"kind":"player","pos":player.position}
-	var core_pos=Vector3(0,0,-1)
-	if e.pos.distance_to(core_pos)<=reach and _line_clear(e.pos,core_pos):
-		return {"kind":"core","pos":core_pos}
 	return {}
 
 func _cast_cyst(e: Dictionary) -> void:
 	var d=Catalog.ENEMIES[e.kind]
 	var at=Vector3(e.aim_pos.x,0.0,e.aim_pos.z)
-	_create_spit_effect(at,e.pos+Vector3(0,1.2,0)-at,1.0,1.0,str(e.get("windup_kind","player")),float(d.damage),20.0,float(d.wall_damage))
+	_create_spit_effect(at,e.pos+Vector3(0,1.2,0)-at,1.0,1.0,str(e.get("windup_kind","player")),float(d.damage)*_enemy_damage_multiplier(),20.0,float(d.wall_damage)*_enemy_damage_multiplier())
 	e.windup=0.0
 	e.cooldown=float(d.get("interval",4.5))
 
@@ -921,6 +1052,9 @@ func _apply_spit(fx: Dictionary) -> void:
 	elif fx.kind=="core":
 		if Vector3(0,0,-1).distance_to(fx.target)<=2.2:
 			state.core_hp-=float(fx.wall_damage)
+	elif fx.kind=="survivor":
+		var target=_nearest_survivor_to(fx.target,1.6)
+		if not target.is_empty(): _damage_survivor_target(target,float(fx.damage))
 	elif fx.kind=="wall":
 		var best={}
 		for w in walls:
@@ -951,16 +1085,23 @@ func _destroy_structure(w: Dictionary) -> void:
 func _dawn() -> void:
 	var bonus=state.day==1 and not state.completed.get("first_night_bonus",false)
 	if bonus:state.gold+=180;state.completed.first_night_bonus=true
+	var clear_bonus=0
+	if state.day>=2:
+		clear_bonus=80+30*int(state.day)
+		state.gold+=clear_bonus
+	last_night_kills=night_total
+	last_clear_bonus=clear_bonus
+	last_first_bonus=180 if bonus else 0
 	state.dawn()
+	var auto_deposited=survival.auto_collect_kill_drops()
 	night_sides=[]
 	_ensure_night_side_choice()
 	_apply_phase_lighting()
 	survival.prepare_day()
 	street.prepare_day()
 	save_game()
-	ui.toast(("首夜奖金 +180金币 · " if bonus else "黎明到来 · ")+survival.supply_note)
 	_sound("dawn")
-	if state.day==4 and state.residents.size()>=4:ui.toast("聚落建立：已守过三夜 · 可继续探索、扩建并挑战后续尸潮")
+	ui.show_day_report({"night_day":int(state.day)-1,"kills":last_night_kills,"first_bonus":last_first_bonus,"clear_bonus":clear_bonus,"supply_note":survival.supply_note,"auto_deposited":auto_deposited})
 
 func _apply_phase_lighting() -> void:
 	var night=state.phase=="night"
@@ -1126,7 +1267,7 @@ func _update_residents(delta: float) -> void:
 			var medical_post=survival.patient_post(person)
 			if medical_post!=null:
 				target=medical_post
-			elif person.job in ["farm","water"] and state.phase=="day":
+			elif person.job in ["farm","water","wood"] and state.phase=="day":
 				var work_sites=[]
 				for site in placed_buildings:
 					if site.id==person.job and site.hp>0:work_sites.append(site)
@@ -1143,16 +1284,16 @@ func _update_residents(delta: float) -> void:
 			else:_face_idle(actor_data.node,delta)
 			World.animate_actor(actor_data.node,movement.length()>0.01,delta)
 			survival.advance_patient(person,actor_data.node.position,medical_post,delta)
-			for enemy in enemies:
-				if enemy.pos.distance_to(actor_data.node.position)<1.1 and enemy.cooldown<=0:
-					person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=float(Catalog.ENEMIES[enemy.kind].get("interval",1.0))
 			continue
-		var patrol=GUARD_PATROLS[int(person.post)%GUARD_PATROLS.size()]
-		var patrol_rotation=float(guard_direction)*PI/2.0
-		var endpoint_a=patrol[0].rotated(Vector3.UP,patrol_rotation)
-		var endpoint_b=patrol[1].rotated(Vector3.UP,patrol_rotation)
-		if int(actor_data.get("guard_dir",-1))!=guard_direction:
-			actor_data["guard_dir"]=guard_direction
+		var guard_side=guard_side_for(person)
+		var patrol_info=_guard_patrol_info(person)
+		var patrol:Array=patrol_info.route
+		var guard_slot=int(patrol_info.slot)
+		var endpoint_a:Vector3=patrol[0]
+		var endpoint_b:Vector3=patrol[1]
+		if int(actor_data.get("guard_slot",-1))!=guard_slot:
+			actor_data["guard_slot"]=guard_slot
+			actor_data["guard_side"]=guard_side
 			actor_data["patrol_goal"]=1
 			actor_data.node.position=endpoint_a
 		var at:Vector3=actor_data.node.position
@@ -1167,10 +1308,22 @@ func _update_residents(delta: float) -> void:
 				if amount>0: actor_data.cooldown=2.5
 			# 守城人员沿墙巡逻时，只要敌人进入射程且有射界就打，不再限制正面扇区。
 			target=_defense_target(at,18.0,Vector3.ZERO,true)
+			var aim_delay=0.7 if person.role=="rifleman" else 0.0
+			if target.is_empty():
+				actor_data["aim_id"]=-1
+				actor_data["aim_left"]=0.0
+			else:
+				if int(actor_data.get("aim_id",-1))!=int(target.id):
+					actor_data["aim_id"]=int(target.id)
+					actor_data["aim_left"]=aim_delay
+				actor_data["aim_left"]=maxf(0.0,float(actor_data.get("aim_left",0.0))-delta)
+		else:
+			actor_data["aim_id"]=-1
+			actor_data["aim_left"]=0.0
 		if not target.is_empty():
 			var direction=(target.pos-at).normalized();actor_data.node.rotation.y=atan2(direction.x,direction.z)
-			if actor_data.cooldown<=0 and int(person.clip)>0:
-				person.clip-=1;actor_data.cooldown=1.0 if person.role=="rifleman" else 0.16
+			if actor_data.cooldown<=0 and int(person.clip)>0 and float(actor_data.get("aim_left",0.0))<=0.0:
+				person.clip-=1;actor_data.cooldown=2.0 if person.role=="rifleman" else 0.16
 				_hitscan(at+Vector3(0,1.1,0),direction,18,30 if person.role=="rifleman" else 12,Color("9bdac5"))
 			World.animate_actor(actor_data.node,false,delta)
 		elif person.training:
@@ -1191,9 +1344,6 @@ func _update_residents(delta: float) -> void:
 				var facing=other-next_position;facing.y=0.0
 				if facing.length()>0.01: actor_data.node.rotation.y=atan2(facing.x,facing.z)
 			World.animate_actor(actor_data.node,movement.length()>0.005,delta)
-		for enemy in enemies:
-			if enemy.pos.distance_to(actor_data.node.position)<1.1 and enemy.cooldown<=0:
-				person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=float(Catalog.ENEMIES[enemy.kind].get("interval",1.0))
 	for person in state.residents.duplicate():
 		if person.hp<=0:
 			state.remove_resident(person);alive_ids.erase(person.id);ui.toast("一位居民在守城中牺牲")
@@ -1227,6 +1377,40 @@ func _defense_target(at: Vector3, distance: float, forward: Vector3, any_directi
 		if not blocked: chosen=enemy;best=direction.length()
 	return chosen
 
+func guard_side_for(person: Dictionary) -> int:
+	if person.has("patrol_side"):
+		return clampi(int(person.patrol_side),0,3)
+	var index=clampi(int(person.get("post",0)),0,7)
+	return [0,0,1,3,3,1,2,2][index]
+
+func _guard_patrol_info(person: Dictionary) -> Dictionary:
+	var side=guard_side_for(person)
+	var same_side=[]
+	for other in state.residents:
+		if other.role!="civilian" and guard_side_for(other)==side: same_side.append(other)
+	var half=0
+	for i in range(same_side.size()):
+		if int(same_side[i].id)==int(person.id):
+			half=i%2
+			break
+	return {"route":GUARD_PATROLS[int(GUARD_SIDE_ROUTES[side][half])],"slot":side*2+half}
+
+func set_guard_side(person_id: int, side: int) -> void:
+	for person in state.residents:
+		if int(person.id)==person_id and person.role!="civilian":
+			person["patrol_side"]=clampi(side,0,3)
+			ui.toast("巡逻侧已调整："+["北侧","东侧","南侧","西侧"][clampi(side,0,3)])
+			return
+
+func auto_assign_guard_sides() -> void:
+	var guards=[]
+	for person in state.residents:
+		if person.role!="civilian": guards.append(person)
+	guards.sort_custom(func(a,b):return int(a.id)<int(b.id))
+	for i in range(guards.size()):
+		guards[i]["patrol_side"]=i%4
+	ui.toast("已自动分散 %d 名协防到四个方向" % guards.size())
+
 func rotate_guard_posts() -> void:
 	guard_direction=(guard_direction+1)%4
 	ui.toast("巡逻墙段已调整："+["北侧","东侧","南侧","西侧"][guard_direction])
@@ -1241,6 +1425,7 @@ func _nearest_wall(distance: float = 5.0) -> Dictionary:
 
 func start_build(id: String) -> void:
 	if state.phase!="day": ui.toast("新设施与陷阱只能在白天部署");return
+	if id=="lumber" and state.safe_level<1: ui.toast("完成一级营地扩建后解锁伐木棚");return
 	if id in ["trap","foam"] and int(state.items.get(id,0))<=0: ui.toast("库存没有该陷阱，探索或在工作台制作");return
 	_cancel_build();build_mode=id
 	_reset_search()
@@ -1491,6 +1676,7 @@ func load_game() -> bool:
 	if not state.load_from(source): ui.toast("尚未找到有效存档，可重新开始或继续当前进度");return false
 	_cancel_build()
 	_reset_search()
+	sprint_toggled=false
 	world.queue_free()
 	walls=[];enemies=[];placed_buildings=[];followers=[];defenders={};traps=[];effects=[];construction=[]
 	_make_world()

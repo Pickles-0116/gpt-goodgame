@@ -1,0 +1,10 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS: 日间使用已验证不过曝的线性色调映射
+PASS: 日光与环境光强度受控
+PASS: 采购四类页面没有存读档入口
+PASS: 暂停、居民、建造有独立页面
+PASS: 存读档位于独立暂停菜单
+PASS: 移动输入即时生效且基础速度更利落
+PASS: 轻按一次E可完成搜索，无需一直按住
+EXPERIENCE: 0 failures
