@@ -1,0 +1,7 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+{"core":1000.0,"gold":420,"night":1,"player_hp":100.0,"remaining":0,"residents":2,"ticks":1875}
+{"core":1000.0,"gold":280,"night":2,"player_hp":100.0,"remaining":0,"residents":2,"ticks":2214}
+{"core":1000.0,"gold":695,"night":3,"player_hp":100.0,"remaining":0,"residents":4,"ticks":2974}
+{"core":1000.0,"gold":470,"night":4,"player_hp":100.0,"remaining":0,"residents":4,"ticks":3811}
+PASS: 四夜自动功能模拟完成；500金币开局，包含协防、住房、四向支援和自动机枪。此结果不是人工难度验收。

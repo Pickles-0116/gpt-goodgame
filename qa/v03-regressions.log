@@ -1,0 +1,37 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS: R1 all northern random spawn positions are navigable
+PASS: R1 stuck recovery keeps enemy identity health and reward state
+PASS: R1 complete tutorial wave reaches defense range and clears all 12 enemies
+PASS: R2 buying an owned gun reequips it without charging or losing its magazine
+PASS: R3 midflight grenade restores with remaining fuse
+PASS: R3 restored grenade detonates once and damages saved enemy
+PASS: R3 restored detonation cannot award the same kill twice
+PASS: R4 dodge cannot pass through an intact wall
+PASS: R4 dodge cannot pass through an enemy
+PASS: R5 rotated new gate collision follows its four metre model
+PASS: R5 loaded original gate preserves six metre span
+PASS: R6 completed farm output survives retraining and dawn consumption
+PASS: R6 both production types survive save and training across dawn
+PASS: Training death immediately refunds the paid fee
+PASS: Loading preserves integer resident identifiers for recruitment and placement
+PASS: R7 destruction stops the assigned production job
+PASS: R8 partial rescue displays exactly the remaining survivor
+PASS: R8 dawn restock restores crate and survivor visibility
+PASS: R8 loading an exhausted point hides original survivors and crate
+PASS: R9 repeated placement cannot stack traps on the same cell
+PASS: R10 daytime recovery returns one unused trap
+PASS: R11 result panel cannot be dismissed into a frozen scene
+PASS: R11 pause and escape preserve the result recovery actions
+PASS: R11 failed load keeps the restart action reachable
+PASS: R11 incomplete save is rejected without replacing the current result or state
+PASS: R12 build preview pauses the simulation before nightfall
+PASS: R12 placement preview still updates while time is paused
+PASS: P3 night load restores sky fog and ambient colour
+PASS: P3 a new house blocks defender target acquisition
+PASS: P3 a new house blocks personal and defender bullets
+PASS: P3 a new house blocks blast damage
+PASS: P3 defenders hold fire when a newly built house blocks their actual firing lane
+PASS: P3 destroyed house no longer blocks defender fire
+PASS: Early night asks for confirmation with undeposited supplies and no gun ammunition
+REGRESSIONS: 34 checks, 0 failures

@@ -1,0 +1,1666 @@
+
+FILE: game/scripts/catalog.gd
+
+extends RefCounted
+
+const WEAPONS = {
+	"pistol": {"name":"M9 手枪", "price":180, "damage":24.0, "mag":12, "rate":0.28, "reload":1.35, "ammo":"9mm", "range":27.0, "spread":0.012, "color":"#e4bf79"},
+	"smg": {"name":"MP5 冲锋枪", "price":650, "damage":12.0, "mag":30, "rate":0.12, "reload":1.8, "ammo":"9mm", "range":24.0, "spread":0.06, "color":"#83c8ba"},
+	"shotgun": {"name":"泵动霰弹枪", "price":950, "damage":10.0, "mag":6, "rate":0.85, "reload":2.1, "ammo":"shell", "range":17.0, "spread":0.15, "color":"#d78661"},
+	"rifle": {"name":"巡逻步枪", "price":1200, "damage":30.0, "mag":24, "rate":0.23, "reload":2.0, "ammo":"rifle", "range":35.0, "spread":0.018, "color":"#9cc78c"}
+}
+const SUPPLIES = {
+	"ammo9": {"name":"9mm 弹药 ×60", "price":60, "ammo":"9mm", "amount":60},
+	"ammo_rifle": {"name":"步枪弹药 ×60", "price":90, "ammo":"rifle", "amount":60},
+	"ammo_shell": {"name":"霰弹 ×12", "price":60, "ammo":"shell", "amount":12},
+	"medkit": {"name":"医疗包", "price":60, "amount":1}
+}
+const BUILDINGS = {
+	"wall": {"name":"木制围墙", "price":40, "wood":5, "metal":0, "hp":300.0, "size":Vector2(2,2), "desc":"阻挡僵尸，提供一个自动机枪挂点"},
+	"gate": {"name":"据点木门", "price":80, "wood":10, "metal":0, "hp":400.0, "size":Vector2(4,2), "desc":"按 E 开关，打开后双方均可通过"},
+	"house": {"name":"幸存者住所", "price":180, "wood":20, "metal":0, "hp":400.0, "size":Vector2(5,5), "desc":"居民床位 +4"},
+	"farm": {"name":"种植农田", "price":200, "wood":20, "metal":0, "hp":300.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4食物"},
+	"water": {"name":"净水工作站", "price":220, "wood":15, "metal":5, "hp":350.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4淡水"}
+}
+const STACK = {"food":6, "water":6, "wood":10, "metal":5, "trap":2, "foam":2, "repairkit":2}
+const RES_NAMES = {"food":"食物", "water":"淡水", "wood":"木材", "metal":"废金属", "grenade":"手雷", "trap":"爆破陷阱", "foam":"缠绕陷阱", "repairkit":"加固包"}
+const ENEMIES = {
+	"walker": {"name":"游荡感染者", "hp":60.0, "speed":1.7, "damage":10.0, "wall_damage":12.0, "reward":15, "color":"#8d9b69"},
+	"runner": {"name":"奔跑感染者", "hp":48.0, "speed":3.3, "damage":8.0, "wall_damage":8.0, "reward":20, "color":"#c09866"},
+	"brute": {"name":"破墙者", "hp":300.0, "speed":1.1, "damage":25.0, "wall_damage":60.0, "reward":80, "color":"#b76d57"}
+}
+
+static func weapon_damage(id: String, level: int) -> float:
+	return float(WEAPONS[id].damage) * (1.0 + 0.25 * (level - 1))
+
+
+FILE: game/scripts/game_state.gd
+
+extends RefCounted
+
+const Catalog = preload("res://scripts/catalog.gd")
+var gold = 500
+var day = 1
+var phase = "day"
+var hp = 100.0
+var core_hp = 1000.0
+var day_time = 240.0
+var stock = {"food":6, "water":6, "wood":0, "metal":0}
+var bag = {}
+var items = {"grenade":0, "trap":0, "foam":0, "repairkit":0, "medkit":0}
+var ammo = {"9mm":0, "rifle":0, "shell":0}
+var warehouse_ammo = {"9mm":0, "rifle":0, "shell":0}
+var weapons: Array = []
+var levels = {}
+var clips = {}
+var current_weapon = "melee"
+var residents: Array = []
+var training: Array = []
+var rewarded: Array = []
+var completed = {}
+var buildings: Array = []
+var beds = 2
+var shortage = 0
+var total_kills = 0
+var next_resident_id = 1
+var world_save = {}
+
+func buy(id: String, warehouse: bool = false) -> String:
+	if Catalog.WEAPONS.has(id):
+		if id in weapons:
+			return "已拥有这把武器"
+		var price = int(Catalog.WEAPONS[id].price)
+		if gold < price:
+			return "金币不足，需要 %d 金币" % price
+		gold -= price
+		weapons.append(id)
+		levels[id] = 1
+		clips[id] = 0
+		current_weapon = id
+		return ""
+	if Catalog.SUPPLIES.has(id):
+		var d = Catalog.SUPPLIES[id]
+		if gold < d.price:
+			return "金币不足"
+		gold -= int(d.price)
+		if id == "medkit":
+			items.medkit += 1
+		elif warehouse:
+			warehouse_ammo[d.ammo] += int(d.amount)
+		else:
+			ammo[d.ammo] += int(d.amount)
+		return ""
+	return "该物品不能采购；战术道具需要白天探索获取"
+
+func upgrade_weapon() -> String:
+	if current_weapon == "melee":
+		return "请先装备需要升级的枪械"
+	var level = int(levels[current_weapon])
+	if level >= 3:
+		return "武器已满级"
+	if day <= 1 or (level == 2 and day <= 3):
+		return "需要守住更多夜晚才能升级"
+	var price = 200 if level == 1 else 450
+	if gold < price:
+		return "金币不足，需要 %d" % price
+	gold -= price
+	levels[current_weapon] = level + 1
+	return ""
+
+func add_resident(person_name: String = "") -> int:
+	if residents.size() >= beds or residents.size() >= 20:
+		return -1
+	var id = next_resident_id
+	next_resident_id += 1
+	residents.append({"id":id, "name":person_name if not person_name.is_empty() else ["林舟","许安","陈禾","江岚","沈川","周宁"][id % 6], "role":"civilian", "hp":80.0, "job":"idle", "training":false, "post":0, "clip":0})
+	return id
+
+func count_role(role: String) -> int:
+	var n = 0
+	for person in residents:
+		if person.role == role:
+			n += 1
+	return n
+
+func train(role: String) -> String:
+	if not role in ["rifleman", "gunner"]:
+		return "未知协防职业"
+	if role == "gunner" and day < 3:
+		return "机枪手在守住第二夜后开放"
+	if count_role("rifleman") + count_role("gunner") + training.size() >= 8:
+		return "协防人数已达8人上限"
+	var price = 300 if role == "rifleman" else 550
+	if gold < price:
+		return "金币不足，需要 %d" % price
+	var candidate = null
+	for person in residents:
+		if person.role == "civilian" and not person.training:
+			candidate = person
+			if person.job == "idle":
+				break
+	if candidate == null:
+		return "需要1名已入籍、未在训练的普通幸存者"
+	gold -= price
+	candidate.training = true
+	candidate.job = "idle"
+	training.append({"id":candidate.id, "role":role, "left":10.0, "price":price})
+	return ""
+
+func advance_training(delta: float) -> void:
+	for task in training.duplicate():
+		task.left -= delta
+		if task.left > 0:
+			continue
+		for person in residents:
+			if person.id == task.id:
+				person.hp = float(person.hp) / 80.0 * (100.0 if task.role == "rifleman" else 120.0)
+				person.role = task.role
+				person.training = false
+				person.post = count_role("rifleman") + count_role("gunner") - 1
+		training.erase(task)
+
+func bag_slots(candidate = null) -> int:
+	if candidate == null:
+		candidate = bag
+	var slots = 0
+	for key in candidate:
+		slots += int(ceil(float(candidate[key]) / float(Catalog.STACK.get(key, 2))))
+	return slots
+
+func loot(id: String, amount: int) -> bool:
+	if id == "grenade":
+		if items.grenade + amount > 6:
+			return false
+		items.grenade += amount
+		return true
+	if id == "medkit":
+		items.medkit += amount
+		return true
+	var changed = bag.duplicate()
+	changed[id] = int(changed.get(id, 0)) + amount
+	if bag_slots(changed) > 8:
+		return false
+	bag = changed
+	return true
+
+func deposit() -> void:
+	for key in bag:
+		if stock.has(key):
+			stock[key] += int(bag[key])
+		else:
+			items[key] = int(items.get(key, 0)) + int(bag[key])
+	bag.clear()
+
+func reward_kill(enemy_id: int, amount: int) -> void:
+	if enemy_id in rewarded:
+		return
+	rewarded.append(enemy_id)
+	gold += amount
+	total_kills += 1
+
+func pay_build(id: String) -> String:
+	if not Catalog.BUILDINGS.has(id):
+		return "未知建筑"
+	var d = Catalog.BUILDINGS[id]
+	if gold < d.price or stock.wood < d.wood or stock.metal < d.metal:
+		return "缺少金币或已入库建材：需要 %d金币 / %d木材 / %d金属" % [d.price, d.wood, d.metal]
+	gold -= int(d.price)
+	stock.wood -= int(d.wood)
+	stock.metal -= int(d.metal)
+	if id == "house":
+		beds += 4
+	return ""
+
+func assign_job(job: String) -> String:
+	var valid_building = "farm" if job == "farm" else "water"
+	var capacity = 0
+	for b in buildings:
+		if b.id == valid_building and float(b.get("hp", 1)) > 0:
+			capacity += 2
+	var working = 0
+	for person in residents:
+		if person.job == job:
+			working += 1
+	if working >= capacity:
+		return "需要建造相应生产建筑，或岗位已满"
+	for person in residents:
+		if person.role == "civilian" and not person.training and person.job == "idle":
+			person.job = job
+			return ""
+	return "没有待命普通幸存者"
+
+func dawn() -> void:
+	var efficiency = 0.5 if shortage > 0 else 1.0
+	for person in residents:
+		if person.role == "civilian":
+			var work = float(person.get("work", 0.0))
+			if person.job == "farm":
+				stock.food += int(floor(work * efficiency))
+			elif person.job == "water":
+				stock.water += int(floor(work * efficiency))
+		person["work"] = 0.0
+	var need = residents.size() + 1
+	var lacking = stock.food < need or stock.water < need
+	stock.food = maxi(0, int(stock.food) - need)
+	stock.water = maxi(0, int(stock.water) - need)
+	shortage = shortage + 1 if lacking else 0
+	if shortage >= 2 and not residents.is_empty():
+		residents.pop_back()
+	day += 1
+	phase = "day"
+	day_time = 240.0
+
+func snapshot() -> Dictionary:
+	var data = {}
+	for key in ["gold","day","phase","hp","core_hp","day_time","stock","bag","items","ammo","warehouse_ammo","weapons","levels","clips","current_weapon","residents","training","rewarded","completed","buildings","beds","shortage","total_kills","next_resident_id","world_save"]:
+		data[key] = get(key)
+	return data.duplicate(true)
+
+func restore(data: Dictionary) -> void:
+	for key in snapshot():
+		if data.has(key):
+			set(key, data[key])
+
+func save_to(path: String = "user://emberhold_save.json") -> Error:
+	var file = FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(snapshot()))
+	file.close()
+	return DirAccess.rename_absolute(path + ".tmp", path)
+
+func load_from(path: String = "user://emberhold_save.json") -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var result = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not result is Dictionary or not result.has("gold"):
+		return false
+	restore(result)
+	return true
+
+
+FILE: game/scripts/world_builder.gd
+
+extends RefCounted
+
+static func material(color: Color, glow: bool = false) -> StandardMaterial3D:
+	var m = StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = 0.9
+	if glow:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = 1.5
+	return m
+
+static func box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var mesh = MeshInstance3D.new()
+	var shape = BoxMesh.new()
+	shape.size = size
+	mesh.mesh = shape
+	mesh.material_override = material(color)
+	parent.add_child(mesh)
+	mesh.position = at
+	return mesh
+
+static func cylinder(parent: Node3D, at: Vector3, radius: float, height: float, color: Color, top: float = -1.0) -> MeshInstance3D:
+	var mesh = MeshInstance3D.new()
+	var shape = CylinderMesh.new()
+	shape.top_radius = radius if top < 0 else top
+	shape.bottom_radius = radius
+	shape.height = height
+	shape.radial_segments = 8
+	mesh.mesh = shape
+	mesh.material_override = material(color)
+	parent.add_child(mesh)
+	mesh.position = at
+	return mesh
+
+static func label(parent: Node3D, text: String, at: Vector3, color: Color = Color("c4dbd2")) -> Label3D:
+	var l = Label3D.new()
+	l.text = text
+	l.position = at
+	l.font_size = 36
+	l.pixel_size = 0.012
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
+	l.modulate = color
+	l.outline_size = 8
+	parent.add_child(l)
+	return l
+
+static func ring(parent: Node3D, at: Vector3, radius: float, color: Color) -> MeshInstance3D:
+	var mesh = MeshInstance3D.new()
+	var shape = TorusMesh.new()
+	shape.inner_radius = radius - 0.035
+	shape.outer_radius = radius + 0.035
+	shape.rings = 32
+	shape.ring_segments = 6
+	mesh.mesh = shape
+	mesh.material_override = material(color, true)
+	parent.add_child(mesh)
+	mesh.position = at
+	return mesh
+
+static func actor(parent: Node3D, color: Color, kind: String = "human") -> Node3D:
+	var root = Node3D.new()
+	root.set_meta("is_actor",true)
+	parent.add_child(root)
+	var scale_factor = 1.55 if kind == "brute" else 1.0
+	box(root, Vector3(0,0.93,0), Vector3(0.58,0.65,0.37), color)
+	box(root, Vector3(0,1.53,0), Vector3(0.39,0.44,0.4), Color("a9a078") if kind == "human" else color.lightened(0.12))
+	box(root, Vector3(-0.17,0.37,0), Vector3(0.21,0.65,0.24), Color("303f43"))
+	box(root, Vector3(0.17,0.37,0), Vector3(0.21,0.65,0.24), Color("303f43"))
+	if kind == "human" or kind == "guard":
+		box(root, Vector3(0,1.78,-0.01), Vector3(0.46,0.13,0.46), color.darkened(0.3))
+		box(root, Vector3(0.18,1.07,0.27), Vector3(0.17,0.22,0.68), Color("252f32"))
+		box(root, Vector3(-0.08,1.09,0.32), Vector3(0.36,0.18,0.17), color.darkened(0.1))
+		box(root, Vector3(0,1.02,-0.28), Vector3(0.43,0.47,0.24), Color("3b5250"))
+	else:
+		box(root, Vector3(-0.38,1.04,0.22), Vector3(0.17,0.2,0.65), color.darkened(0.15))
+		box(root, Vector3(0.38,1.04,0.22), Vector3(0.17,0.2,0.65), color.darkened(0.15))
+	root.scale = Vector3.ONE * scale_factor
+	return root
+
+static func structure(parent: Node3D, id: String, at: Vector3) -> Node3D:
+	var root = Node3D.new()
+	parent.add_child(root)
+	root.position = at
+	if id == "wall" or id == "gate":
+		var width = 4.0 if id == "gate" else 1.88
+		box(root, Vector3(0,0.66,0), Vector3(width,1.3,0.55), Color("686556"))
+		for x in [-width/2.0+0.12, width/2.0-0.12]:
+			box(root, Vector3(x,0.95,0), Vector3(0.18,1.9,0.75), Color("464c43"))
+		box(root, Vector3(0,1.32,0), Vector3(width,0.12,0.65), Color("a6a182"))
+		box(root, Vector3(0,0.85,-0.31), Vector3(width,0.09,0.07), Color("364341"))
+	elif id == "house":
+		box(root, Vector3(0,1.15,0), Vector3(4.7,2.3,4.7), Color("7e8171"))
+		box(root, Vector3(0,2.42,0), Vector3(5.2,0.3,5.2), Color("3f5b59"))
+		box(root, Vector3(0,0.8,2.38), Vector3(0.9,1.6,0.08), Color("333d38"))
+		for x in [-1.4,1.4]:
+			box(root, Vector3(x,1.4,2.4), Vector3(0.7,0.75,0.1), Color("d2ad64"))
+	elif id == "farm":
+		box(root, Vector3(0,0.1,0), Vector3(5,0.2,5), Color("534b38"))
+		for x in range(-2,3):
+			box(root, Vector3(x,0.3,0), Vector3(0.35,0.3,4.5), Color("71945c"))
+	else:
+		box(root, Vector3(0,0.18,0), Vector3(5,0.35,5), Color("6c7774"))
+		cylinder(root, Vector3(0,1.5,0), 1.3, 2.5, Color("639c9f"))
+		cylinder(root, Vector3(0,2.8,0), 1.45, 0.12, Color("ced3ba"))
+	return root
+
+static func turret(parent: Node3D) -> Node3D:
+	var root = Node3D.new()
+	parent.add_child(root)
+	cylinder(root, Vector3(0,1.65,0), 0.48, 0.35, Color("444e4b"))
+	box(root, Vector3(0,1.98,0.1), Vector3(0.68,0.38,0.65), Color("829990"))
+	box(root, Vector3(0,2.04,0.75), Vector3(0.13,0.13,1.25), Color("263737"))
+	box(root, Vector3(-0.37,1.95,0), Vector3(0.18,0.3,0.4), Color("d3a85e"))
+	return root
+
+static func build(parent: Node3D) -> Dictionary:
+	var data = {"pois":[], "walls":[], "obstacles":[], "core":null}
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 72142
+	box(parent, Vector3(0,-0.28,0), Vector3(150,0.5,150), Color("7f8975"))
+	box(parent, Vector3(0,-0.012,0), Vector3(27,0.05,27), Color("969580"))
+	for x in [-22,22]:
+		box(parent, Vector3(x,-0.01,0), Vector3(7,0.06,120), Color("535f5b"))
+		for z in range(-55,56,7):
+			box(parent, Vector3(x,0.03,z), Vector3(0.13,0.015,2.8), Color("a6a88a"))
+	for z in [-24,26]:
+		box(parent, Vector3(0,0.0,z), Vector3(120,0.06,7), Color("535f5b"))
+		for x in range(-55,56,7):
+			box(parent, Vector3(x,0.04,z), Vector3(2.8,0.015,0.13), Color("a6a88a"))
+	var core = Node3D.new()
+	parent.add_child(core)
+	box(core, Vector3(0,1.2,-1), Vector3(6,2.4,4.5), Color("b0a387"))
+	box(core, Vector3(0,2.52,-1), Vector3(6.6,0.26,5.1), Color("3e6260"))
+	box(core, Vector3(0,1.05,1.3), Vector3(1.1,2.1,0.15), Color("4b5751"))
+	box(core, Vector3(-2,1.4,1.3), Vector3(1.0,0.8,0.1), Color("dabb7d"))
+	box(core, Vector3(2,1.4,1.3), Vector3(1.0,0.8,0.1), Color("dabb7d"))
+	box(core, Vector3(2.3,4.0,-2), Vector3(0.08,3.0,0.08), Color("333e3c"))
+	box(core, Vector3(2.3,5.4,-2), Vector3(1.3,0.06,0.06), Color("333e3c"))
+	label(core, "余烬据点", Vector3(0,3.2,-1), Color("e8d3a0"))
+	data.core = core
+	data.obstacles.append({"pos":Vector3(0,0,-1),"size":Vector2(6,4.5)})
+	for x in range(-10,11,2):
+		if not x in [-2,0]:
+			add_wall(parent, data, Vector3(x,0,-12))
+		if not x in [-2,0,2]:
+			add_wall(parent, data, Vector3(x,0,12))
+	for z in range(-12,13,2):
+		add_wall(parent, data, Vector3(-12,0,z), true)
+		add_wall(parent, data, Vector3(12,0,z), true)
+	var gate_node = structure(parent,"gate",Vector3(0,0,12))
+	gate_node.scale.x = 1.5
+	data.walls.append({"id":"gate","pos":Vector3(0,0,12),"hp":400.0,"max_hp":400.0,"node":gate_node,"initial":true,"open":true,"vertical":false,"turret":false,"level":1})
+	gate_node.position.y = -1.5
+	var poi_defs = [
+		{"id":"near_home","name":"01 旧街民居","kind":"home","pos":Vector3(-8,0,-21),"loot":{"food":6,"water":6,"wood":10},"people":2},
+		{"id":"market","name":"02 长街超市","kind":"market","pos":Vector3(-33,0,-22),"loot":{"food":12,"water":6},"people":0},
+		{"id":"police","name":"03 警务检查站","kind":"police","pos":Vector3(3,0,-37),"loot":{"grenade":1,"trap":2,"medkit":1},"people":0},
+		{"id":"works","name":"04 五金维修厂","kind":"works","pos":Vector3(33,0,-17),"loot":{"wood":20,"metal":10},"people":0},
+		{"id":"water","name":"05 旧水塔","kind":"water","pos":Vector3(32,0,23),"loot":{"water":18,"wood":10},"people":0},
+		{"id":"shelter","name":"06 居民避难所","kind":"home","pos":Vector3(-31,0,24),"loot":{"food":6,"water":6,"wood":10,"metal":5},"people":2},
+		{"id":"depot","name":"07 工程物资仓","kind":"works","pos":Vector3(30,0,-39),"loot":{"wood":20,"metal":15,"trap":1},"people":2}
+	]
+	for p in poi_defs:
+		var building = Node3D.new()
+		parent.add_child(building)
+		building.position = p.pos + Vector3(0,0,-4)
+		var color = Color("8b8b76")
+		if p.kind == "market": color = Color("b69e73")
+		if p.kind == "police": color = Color("728c8b")
+		if p.kind == "works": color = Color("8b7865")
+		box(building,Vector3(0,1.6,0),Vector3(8,3.2,6),color)
+		box(building,Vector3(0,3.35,0),Vector3(8.5,0.3,6.6),Color("485c57"))
+		box(building,Vector3(0,2.7,3.1),Vector3(7.7,0.65,0.2),Color("3a5550"))
+		for x in [-2.7,2.7]:
+			box(building,Vector3(x,1.5,3.07),Vector3(1.5,1.3,0.1),Color("abc0ad"))
+			box(building,Vector3(x,1.5,3.15),Vector3(0.1,1.5,0.05),Color("435450"))
+		box(building,Vector3(0,0.9,3.06),Vector3(1.15,1.8,0.1),Color("34423f"))
+		data.obstacles.append({"pos":building.position,"size":Vector2(8,6)})
+		label(building,p.name,Vector3(0,4.2,0))
+		var marker = Node3D.new()
+		parent.add_child(marker)
+		marker.position = p.pos
+		box(marker,Vector3(0,0.4,0),Vector3(1.4,0.8,0.85),Color("b49b62"))
+		box(marker,Vector3(0,0.86,0),Vector3(1.5,0.12,0.95),Color("67795c"))
+		ring(marker,Vector3(0,0.06,0),1.4,Color("d5b66e"))
+		p["marker"] = marker
+		p["building"] = building
+		data.pois.append(p)
+		if int(p.people) > 0:
+			for i in range(int(p.people)):
+				var civilian = actor(marker,Color("a9a283"))
+				civilian.position = Vector3(1.7 + i*0.8,0,0)
+	for i in range(70):
+		var p = Vector3(rng.randf_range(-60,60),0,rng.randf_range(-55,55))
+		if absf(p.x) < 16 and absf(p.z) < 17: continue
+		if absf(absf(p.x)-22) < 5 or absf(absf(p.z)-24) < 5: continue
+		if i % 3 == 0:
+			cylinder(parent,p+Vector3(0,0.9,0),0.18,1.8,Color("665c44"))
+			cylinder(parent,p+Vector3(0,2.4,0),1.4,2.4,Color("79855b"),0.15)
+		else:
+			box(parent,p+Vector3(0,0.2,0),Vector3(rng.randf_range(0.3,1.2),0.4,rng.randf_range(0.3,1.2)),Color("898776"))
+	for at in [Vector3(-22,0,-9),Vector3(23,0,9),Vector3(-39,0,26)]:
+		box(parent,at+Vector3(0,0.5,0),Vector3(1.8,0.8,3.6),Color("6c8177"))
+		box(parent,at+Vector3(0,1.0,-0.2),Vector3(1.6,0.65,1.8),Color("475854"))
+		box(parent,at+Vector3(0,1.1,0.72),Vector3(1.4,0.4,0.06),Color("91aaa0"))
+		for x in [-0.9,0.9]:
+			for z in [-1.1,1.1]:
+				box(parent,at+Vector3(x,0.35,z),Vector3(0.3,0.55,0.6),Color("2e3934"))
+	for at in [Vector3(-9,0,-8),Vector3(9,0,-8),Vector3(-9,0,8),Vector3(9,0,8)]:
+		cylinder(parent,at+Vector3(0,1.6,0),0.08,3.2,Color("3e4b42"))
+		var lamp = box(parent,at+Vector3(0,3.25,0),Vector3(0.45,0.35,0.45),Color("ebc87c"))
+		lamp.material_override = material(Color("ebc87c"),true)
+		var light = OmniLight3D.new()
+		parent.add_child(light)
+		light.position = at + Vector3(0,3.1,0)
+		light.light_color = Color("ffd296")
+		light.light_energy = 0.8
+		light.omni_range = 9
+	return data
+
+static func add_wall(parent: Node3D, data: Dictionary, at: Vector3, vertical: bool = false) -> void:
+	var node = structure(parent,"wall",at)
+	if vertical: node.rotation.y = PI / 2.0
+	data.walls.append({"id":"wall","pos":at,"hp":300.0,"max_hp":300.0,"node":node,"initial":true,"open":false,"vertical":vertical,"turret":false,"level":1})
+
+
+FILE: game/scripts/main.gd
+
+extends Node3D
+
+const State = preload("res://scripts/game_state.gd")
+const Catalog = preload("res://scripts/catalog.gd")
+const World = preload("res://scripts/world_builder.gd")
+const HUD = preload("res://scripts/hud.gd")
+var state = State.new()
+var world: Node3D
+var player: Node3D
+var camera: Camera3D
+var sun: DirectionalLight3D
+var environment: WorldEnvironment
+var ui
+var pois: Array = []
+var walls: Array = []
+var obstacles: Array = []
+var placed_buildings: Array = []
+var enemies: Array = []
+var followers: Array = []
+var defenders = {}
+var traps: Array = []
+var effects: Array = []
+var spawn_left = 0
+var night_total = 0
+var spawn_timer = 0.0
+var enemy_serial = 1
+var simulation_time = 0.0
+var attack_left = 0.0
+var reload_left = 0.0
+var stamina = 100.0
+var interaction_hint = ""
+var search_progress = 0.0
+var search_target = ""
+var aim = Vector3.ZERO
+var build_mode = ""
+var build_vertical = false
+var ghost: Node3D
+var ghost_valid = false
+var ended = false
+var guard_direction = 0
+var grenade_cooldown = 0.0
+var construction: Array = []
+var camera_distance = 39.0
+var sounds = {}
+var rng = RandomNumberGenerator.new()
+var save_path = "user://emberhold_save.json"
+
+func _ready() -> void:
+	rng.randomize()
+	_make_lighting()
+	_make_world()
+	_make_sounds()
+	ui=HUD.new();ui.game=self;add_child(ui)
+	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
+	if not "--smoke" in OS.get_cmdline_user_args():
+		ui.show_intro()
+
+func _make_lighting() -> void:
+	environment=WorldEnvironment.new();add_child(environment)
+	environment.environment=Environment.new()
+	environment.environment.background_mode=Environment.BG_COLOR
+	environment.environment.background_color=Color("85978b")
+	environment.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color=Color("c3d3ba")
+	environment.environment.ambient_light_energy=0.65
+	environment.environment.tonemap_mode=Environment.TONE_MAPPER_FILMIC
+	environment.environment.fog_enabled=true
+	environment.environment.fog_light_color=Color("819489")
+	environment.environment.fog_density=0.0015
+	sun=DirectionalLight3D.new();add_child(sun)
+	sun.rotation_degrees=Vector3(-52,-35,0)
+	sun.light_color=Color("ffe2ac");sun.light_energy=1.25;sun.shadow_enabled=true
+	sun.directional_shadow_max_distance=110
+	camera=Camera3D.new();add_child(camera)
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL;camera.size=camera_distance;camera.far=220;camera.current=true
+
+func _make_world() -> void:
+	world=Node3D.new();add_child(world)
+	var data=World.build(world)
+	pois=data.pois;walls=data.walls;obstacles=data.obstacles
+	player=World.actor(world,Color("c49b58"))
+	player.position=Vector3(0,0,6)
+	World.ring(player,Vector3(0,0.055,0),0.62,Color("f1d795"))
+	camera.position=player.position+Vector3(26,35,32)
+	camera.look_at(player.position)
+
+func _physics_process(delta: float) -> void:
+	if ui==null or ui.is_open or ended: return
+	simulation_time+=delta
+	attack_left=maxf(0,attack_left-delta)
+	grenade_cooldown=maxf(0,grenade_cooldown-delta)
+	if reload_left>0:
+		reload_left-=delta
+		if reload_left<=0: _finish_reload()
+	state.advance_training(delta)
+	_update_construction(delta)
+	_update_aim()
+	_move_player(delta)
+	_update_followers(delta)
+	_update_residents(delta)
+	_update_interaction(delta)
+	_update_effects(delta)
+	if build_mode.is_empty():
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and get_viewport().get_mouse_position().y>105:
+			_fire_player()
+	else:
+		_update_ghost()
+	if state.phase=="day":
+		state.day_time=maxf(0,state.day_time-delta)
+		for person in state.residents:
+			if person.role=="civilian" and not person.training and person.job in ["farm","water"]:
+				person["work"]=minf(4.0,float(person.get("work",0.0))+delta/60.0)
+		if state.day_time<=0: begin_night()
+	else:
+		_update_night(delta)
+	_update_traps()
+	var target=player.position+Vector3(26,35,32)
+	camera.position=camera.position.lerp(target,1.0-exp(-delta*5.0))
+	camera.look_at(camera.position-Vector3(26,35,32))
+	camera.size=lerpf(camera.size,camera_distance,delta*8)
+	if state.hp<=0 or state.core_hp<=0:
+		ended=true;ui.show_result(false)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_P:
+			if ui.is_open: ui.close()
+			else: ui.show_shop()
+			return
+		if event.keycode==KEY_ESCAPE:
+			if not build_mode.is_empty(): _cancel_build()
+			elif ui.is_open: ui.close()
+			else: ui.show_intro()
+			return
+		if ui.is_open: return
+		match event.keycode:
+			KEY_ENTER: begin_night()
+			KEY_R:
+				if not build_mode.is_empty(): build_vertical=not build_vertical
+				else: _reload()
+			KEY_G: _throw_grenade()
+			KEY_Q: _heal()
+			KEY_B: ui.show_shop("build")
+			KEY_TAB: ui.show_shop("units")
+			KEY_1:
+				if state.weapons.size()>0: state.current_weapon=state.weapons[0];reload_left=0
+			KEY_2:
+				if state.weapons.size()>1: state.current_weapon=state.weapons[1];reload_left=0
+			KEY_3: state.current_weapon="melee";reload_left=0
+			KEY_F5: save_game()
+			KEY_F9: load_game()
+			KEY_F:
+				start_build("trap")
+			KEY_SPACE:
+				if stamina>=30:
+					var direction=(aim-player.position).normalized()
+					var next=player.position+direction*2.7
+					if not _blocked(next,0.48): player.position=next;stamina-=30
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index==MOUSE_BUTTON_WHEEL_UP: camera_distance=clampf(camera_distance-3,26,63)
+		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera_distance=clampf(camera_distance+3,26,63)
+		if not build_mode.is_empty() and not ui.is_open:
+			if event.button_index==MOUSE_BUTTON_RIGHT: _cancel_build()
+			elif event.button_index==MOUSE_BUTTON_LEFT: _place_build()
+
+func _update_aim() -> void:
+	var mouse=get_viewport().get_mouse_position()
+	var origin=camera.project_ray_origin(mouse)
+	var direction=camera.project_ray_normal(mouse)
+	var hit=Plane(Vector3.UP,0).intersects_ray(origin,direction)
+	if hit!=null: aim=hit
+	var facing=aim-player.position;facing.y=0
+	if facing.length()>0.1: player.rotation.y=atan2(facing.x,facing.z)
+
+func _move_player(delta: float) -> void:
+	var axis=Vector2(float(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT))-float(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT)),float(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN))-float(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP)))
+	var move=Vector3(axis.x,0,axis.y).normalized().rotated(Vector3.UP,camera.rotation.y)
+	var running=Input.is_physical_key_pressed(KEY_SHIFT) and stamina>0 and move.length()>0
+	var speed=6.5 if running else 4.5
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): speed*=0.7
+	stamina=clampf(stamina+(-20.0 if running else 15.0)*delta,0,100)
+	var step=move*speed*delta
+	var next=player.position+Vector3(step.x,0,0)
+	if not _blocked(next,0.38): player.position=next
+	next=player.position+Vector3(0,0,step.z)
+	if not _blocked(next,0.38): player.position=next
+	player.position.x=clampf(player.position.x,-59,59);player.position.z=clampf(player.position.z,-55,55)
+	player.position.y=absf(sin(simulation_time*12))*0.055 if move.length()>0 else 0.0
+
+func _in_rect(p: Vector3, center: Vector3, size: Vector2, padding: float = 0) -> bool:
+	return absf(p.x-center.x)<size.x*0.5+padding and absf(p.z-center.z)<size.y*0.5+padding
+
+func _wall_size(w: Dictionary) -> Vector2:
+	if w.id=="gate": return Vector2(5.5,0.8)
+	return Vector2(0.7,1.9) if w.vertical else Vector2(1.9,0.7)
+
+func _blocked(p: Vector3, radius: float, include_core: bool = true) -> bool:
+	for ob in obstacles:
+		if not include_core and ob.pos.distance_to(Vector3(0,0,-1))<0.1: continue
+		if _in_rect(p,ob.pos,ob.size,radius): return true
+	for b in placed_buildings:
+		if b.hp>0 and _in_rect(p,b.pos,Catalog.BUILDINGS[b.id].size,radius): return true
+	for w in walls:
+		if w.hp>0 and not w.open and _in_rect(p,w.pos,_wall_size(w),radius): return true
+	return false
+
+func _update_interaction(delta: float) -> void:
+	interaction_hint=""
+	if not build_mode.is_empty():
+		interaction_hint="左键放置 %s  ·  R 旋转  ·  右键取消%s" % ["爆破陷阱" if build_mode=="trap" else Catalog.BUILDINGS[build_mode].name,"" if ghost_valid else "  ·  当前位置不可建造"]
+		return
+	var holding=Input.is_physical_key_pressed(KEY_E)
+	if player.position.distance_to(Vector3(0,0,3))<3.6:
+		interaction_hint="[E] 一键存放物资 / 接收幸存者    [P] 采购与转职"
+		if holding:
+			if not state.bag.is_empty(): state.deposit();ui.toast("物资已存入仓库")
+			for f in followers.duplicate():
+				if state.add_resident(f.person_name)>=0:
+					f.node.queue_free();followers.erase(f);ui.toast("幸存者已入籍，可在采购页训练为协防人员")
+		return
+	if state.phase=="day":
+		for p in pois:
+			if player.position.distance_to(p.pos)<3.2 and (not p.loot.is_empty() or p.people>0):
+				interaction_hint="按住 [E] 搜索 %s%s" % [p.name,"  %d%%" % int(search_progress/2.0*100) if search_target==p.id and search_progress>0 else ""]
+				if holding:
+					if search_target!=p.id: search_target=p.id;search_progress=0
+					search_progress+=delta
+					if search_progress>=2.0:
+						_search_poi(p);search_progress=0
+				else: search_progress=0
+				return
+	var nearest=_nearest_wall(3.0)
+	if not nearest.is_empty():
+		if nearest.id=="gate":
+			interaction_hint="[E] %s南门" % ["关闭" if nearest.open else "打开"]
+			if holding and attack_left<=0:
+				nearest.open=not nearest.open;nearest.node.position.y=-1.5 if nearest.open else 0;attack_left=0.6
+		else:
+			interaction_hint="墙体 %d / %d    按住 [E] 修复  ·  [P] 强化与安装自动火力" % [int(nearest.hp),int(nearest.max_hp)]
+			if holding and nearest.hp<nearest.max_hp and attack_left<=0:
+				if state.gold>=10 and state.stock.wood>=1:
+					state.gold-=10;state.stock.wood-=1;nearest.hp=minf(nearest.max_hp,nearest.hp+75);attack_left=1.0
+				else: ui.toast("维修需要10金币和1木材");attack_left=1.0
+	if not holding: search_progress=0
+
+func _search_poi(p: Dictionary) -> void:
+	var summary: Array[String]=[]
+	for key in p.loot.keys():
+		var taken=0
+		while int(p.loot[key])>0:
+			if not state.loot(key,1): break
+			p.loot[key]-=1;taken+=1
+		if taken>0: summary.append("%s+%d" % [Catalog.RES_NAMES.get(key,key),taken])
+		if int(p.loot[key])<=0: p.loot.erase(key)
+	while p.people>0 and followers.size()<2 and state.residents.size()+followers.size()<state.beds:
+		p.people-=1
+		var npc=World.actor(world,Color("aaa789"));npc.position=p.pos+Vector3(1,0,0)
+		followers.append({"node":npc,"person_name":["林舟","许安","陈禾","江岚","沈川","周宁"][rng.randi_range(0,5)]})
+		summary.append("1名幸存者跟随")
+	for child in p.marker.get_children():
+		if child is Node3D and child.get_meta("is_actor",false): child.visible=false
+	if summary.is_empty():
+		ui.toast("背包或床位不足，回据点存放物资 / 建造住房")
+	else: ui.toast("搜索获得："+"  ".join(summary))
+	if p.loot.is_empty() and p.people<=0:
+		p.marker.visible=false
+
+func _update_followers(delta: float) -> void:
+	for f in followers.duplicate():
+		var i=followers.find(f)
+		var npc=f.node
+		var target=player.position+Vector3(-1.0-i*0.8,0,1.4)
+		var direction=target-npc.position;direction.y=0
+		if direction.length()>1.1:
+			npc.position+=direction.normalized()*minf(direction.length(),4.3*delta)
+			npc.rotation.y=atan2(direction.x,direction.z)
+		if state.phase=="night":
+			for enemy in enemies:
+				if enemy.pos.distance_to(npc.position)<1.1 and enemy.cooldown<=0:
+					f["hp"]=float(f.get("hp",80))-float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=1.0
+		if float(f.get("hp",80))<=0:
+			f.node.queue_free();followers.erase(f);ui.toast("一位护送中的幸存者遇难")
+
+func report(error: String, success: String) -> void:
+	ui.toast(success if error.is_empty() else error)
+
+func buy(id: String, warehouse: bool = false) -> void:
+	var result=state.buy(id,warehouse)
+	report(result,"采购完成"+("，已送入仓库" if warehouse else ""))
+	if result.is_empty() and Catalog.WEAPONS.has(id): _reload()
+
+func begin_night() -> void:
+	if state.phase!="day" or ended: return
+	if ui!=null and ui.is_open: ui.close()
+	_cancel_build()
+	state.phase="night"
+	night_total=[24,40,60][mini(state.day-1,2)]
+	spawn_left=night_total;spawn_timer=2.5
+	sun.light_energy=0.38;sun.light_color=Color("95b9c9")
+	environment.environment.ambient_light_color=Color("a2bfc1");environment.environment.ambient_light_energy=0.48
+	environment.environment.background_color=Color("172e37");environment.environment.fog_light_color=Color("314c50")
+	ui.toast("夜幕降临 · 第%d夜 · %d个目标 · 北侧来袭%s" % [state.day,night_total," / 侧翼注意" if state.day>1 else ""])
+	_sound("alarm")
+
+func _update_night(delta: float) -> void:
+	spawn_timer-=delta
+	if spawn_left>0 and spawn_timer<=0 and enemies.size()<80:
+		_spawn_enemy();spawn_left-=1;spawn_timer=1.9 if state.day==1 else 1.4
+	for enemy in enemies.duplicate():
+		if enemy.hp<=0: continue
+		_update_enemy(enemy,delta)
+	if spawn_left==0 and enemies.is_empty(): _dawn()
+
+func _spawn_enemy(kind_override: String = "", position_override = null) -> Dictionary:
+	var kind=kind_override
+	if kind.is_empty():
+		kind="walker"
+		if state.day>=2 and rng.randf()<0.18: kind="runner"
+		if state.day>=3 and spawn_left==20: kind="brute"
+	var d=Catalog.ENEMIES[kind]
+	var side=0 if state.day==1 else rng.randi_range(0,2)
+	var pos=Vector3(rng.randf_range(-10,10),0,-28)
+	if side==1: pos=Vector3(27,0,rng.randf_range(-7,7))
+	if side==2: pos=Vector3(-27,0,rng.randf_range(-7,7))
+	if position_override!=null: pos=position_override
+	var node=World.actor(world,Color(d.color),"brute" if kind=="brute" else "zombie")
+	node.position=pos
+	var e={"id":enemy_serial,"kind":kind,"hp":float(d.hp),"max_hp":float(d.hp),"pos":pos,"node":node,"cooldown":0.0}
+	enemy_serial+=1;enemies.append(e)
+	return e
+
+func _update_enemy(e: Dictionary, delta: float) -> void:
+	var d=Catalog.ENEMIES[e.kind]
+	e.cooldown=maxf(0,e.cooldown-delta)
+	var target=Vector3(0,0,0)
+	if e.pos.distance_to(player.position)<4.0: target=player.position
+	var direction=target-e.pos;direction.y=0
+	if e.pos.distance_to(player.position)<1.1:
+		if e.cooldown<=0: state.hp-=float(d.damage);e.cooldown=1.0;_hurt_flash(player)
+	elif e.pos.length()<3.4:
+		if e.cooldown<=0: state.core_hp-=float(d.wall_damage);e.cooldown=1.0;ui.toast("警报：核心正在受到攻击！")
+	else:
+		var speed=float(d.speed)
+		for trap in traps:
+			if trap.kind=="foam" and trap.active and e.pos.distance_to(trap.pos)<3: speed*=0.5
+		var step=direction.normalized()*speed*delta
+		var next=e.pos+step
+		var blocked_wall={}
+		for w in walls+placed_buildings:
+			if w.hp<=0 or w.get("open",false): continue
+			var size=_wall_size(w) if w.id in ["wall","gate"] else Catalog.BUILDINGS[w.id].size
+			if _in_rect(next,w.pos,size,0.5 if e.kind!="brute" else 0.75):
+				blocked_wall=w;break
+		if not blocked_wall.is_empty():
+			if e.cooldown<=0:
+				blocked_wall.hp-=float(d.wall_damage);e.cooldown=1.0
+				blocked_wall.node.scale.y=maxf(0.75,float(blocked_wall.hp)/float(blocked_wall.max_hp)*0.25+0.75)
+				if blocked_wall.hp<=0: _destroy_structure(blocked_wall)
+		elif _blocked_static(next,0.45):
+			var sidestep=Vector3(-direction.z,0,direction.x).normalized()*speed*delta
+			if not _blocked_static(e.pos+sidestep,0.45): e.pos+=sidestep
+			elif not _blocked_static(e.pos-sidestep,0.45): e.pos-=sidestep
+		else: e.pos=next
+	e.node.position=e.pos+Vector3(0,absf(sin(simulation_time*8+e.id))*0.045,0)
+	e.node.rotation.y=atan2(direction.x,direction.z)
+
+func _blocked_static(p: Vector3, radius: float) -> bool:
+	for ob in obstacles:
+		if ob.pos.distance_to(Vector3(0,0,-1))<0.1: continue
+		if _in_rect(p,ob.pos,ob.size,radius): return true
+	return false
+
+func _destroy_structure(w: Dictionary) -> void:
+	w.hp=0;w.node.hide()
+	if w.get("turret",false) and is_instance_valid(w.get("turret_node")): w.turret_node.hide()
+	if w.id=="house": state.beds=maxi(2,state.beds-4)
+	for b in state.buildings:
+		if b.get("uid",-1)==w.get("uid",-2): b.hp=0
+	ui.toast("%s被摧毁，注意防线缺口！" % Catalog.BUILDINGS[w.id].name)
+
+func _dawn() -> void:
+	state.dawn()
+	sun.light_energy=1.25;sun.light_color=Color("ffe2ac")
+	environment.environment.ambient_light_color=Color("c3d3ba");environment.environment.ambient_light_energy=0.65
+	environment.environment.background_color=Color("85978b");environment.environment.fog_light_color=Color("819489")
+	for p in pois:
+		if p.id=="near_home" or p.id=="market": p.loot.food=int(p.loot.get("food",0))+6;p.loot.water=int(p.loot.get("water",0))+6
+		if p.kind=="works": p.loot.wood=int(p.loot.get("wood",0))+10;p.loot.metal=int(p.loot.get("metal",0))+5
+		if p.id=="police": p.loot.grenade=int(p.loot.get("grenade",0))+1
+		if p.id=="shelter" or p.id=="near_home": p.people=maxi(int(p.people),2)
+	ui.toast("黎明到来 · 生活物资已结算 · 探索点发现新补给")
+	save_game()
+	_sound("dawn")
+	if state.day>=4 and state.residents.size()>=4:
+		ended=true;ui.show_result(true)
+
+func _reload() -> void:
+	if state.current_weapon=="melee" or reload_left>0: return
+	var w=Catalog.WEAPONS[state.current_weapon]
+	if state.clips[state.current_weapon]>=_mag_size(): return
+	if state.ammo[w.ammo]<=0: ui.toast("没有备用弹药，按 P 采购");return
+	reload_left=float(w.reload)
+
+func _mag_size() -> int:
+	var w=Catalog.WEAPONS[state.current_weapon]
+	return int(ceil(float(w.mag)*(1.25 if int(state.levels[state.current_weapon])>=3 else 1.0)))
+
+func _finish_reload() -> void:
+	if state.current_weapon=="melee": return
+	var w=Catalog.WEAPONS[state.current_weapon]
+	var amount=mini(_mag_size()-int(state.clips[state.current_weapon]),int(state.ammo[w.ammo]))
+	state.clips[state.current_weapon]+=amount;state.ammo[w.ammo]-=amount
+
+func _fire_player() -> void:
+	if attack_left>0 or reload_left>0: return
+	var direction=aim-player.position;direction.y=0;direction=direction.normalized()
+	if state.current_weapon=="melee":
+		attack_left=0.65
+		for e in enemies.duplicate():
+			if e.pos.distance_to(player.position)<2.2 and direction.dot((e.pos-player.position).normalized())>0:
+				_damage_enemy(e,20.0)
+		_flash(player.position+direction+Vector3(0,1,0),Color("d4e4ad"),0.18)
+		return
+	var id=state.current_weapon
+	var w=Catalog.WEAPONS[id]
+	if int(state.clips[id])<=0: _reload();return
+	state.clips[id]-=1;attack_left=float(w.rate)
+	var pellets=8 if id=="shotgun" else 1
+	for i in range(pellets):
+		var spread=float(w.spread)*(0.5 if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) else 1.0)
+		var shot=direction.rotated(Vector3.UP,rng.randf_range(-spread,spread))
+		_hitscan(player.position+Vector3(0,1.1,0),shot,float(w.range),Catalog.weapon_damage(id,int(state.levels[id])),Color("e8cc8d"))
+	_sound("shot")
+
+func _hitscan(origin: Vector3, direction: Vector3, distance: float, damage: float, color: Color) -> void:
+	var hit_enemy={}
+	var hit_distance=distance
+	for ob in obstacles:
+		if _segment_rect(origin,origin+direction*hit_distance,ob.pos,ob.size):
+			var along=maxf(0,Vector3(ob.pos.x,origin.y,ob.pos.z).distance_to(origin)-ob.size.length()*0.5)
+			hit_distance=minf(hit_distance,along)
+	for enemy in enemies:
+		if enemy.hp<=0: continue
+		var offset=enemy.pos-Vector3(origin.x,0,origin.z)
+		var along=offset.dot(direction)
+		var radius=0.7 if enemy.kind=="brute" else 0.5
+		if along>0 and along<hit_distance and (offset-direction*along).length()<radius:
+			hit_enemy=enemy;hit_distance=along
+	var end=origin+direction*hit_distance
+	_tracer(origin,end,color)
+	if not hit_enemy.is_empty(): _damage_enemy(hit_enemy,damage)
+
+func _segment_rect(from: Vector3, to: Vector3, at: Vector3, rect_size: Vector2) -> bool:
+	var a=Vector2(from.x,from.z);var b=Vector2(to.x,to.z)
+	var c=Vector2(at.x,at.z);var half=rect_size*0.5
+	var points=[c+Vector2(-half.x,-half.y),c+Vector2(half.x,-half.y),c+Vector2(half.x,half.y),c+Vector2(-half.x,half.y)]
+	for i in range(4):
+		if Geometry2D.segment_intersects_segment(a,b,points[i],points[(i+1)%4])!=null: return true
+	return false
+
+func _damage_enemy(e: Dictionary, damage: float) -> void:
+	if e.hp<=0: return
+	e.hp-=damage
+	_hurt_flash(e.node)
+	if e.hp<=0:
+		state.reward_kill(int(e.id),int(Catalog.ENEMIES[e.kind].reward))
+		_flash(e.pos+Vector3(0,0.4,0),Color("bca77b"),0.28)
+		e.node.queue_free();enemies.erase(e)
+
+func _throw_grenade() -> void:
+	if state.items.grenade<=0: ui.toast("没有手雷，白天去警务点探索获取");return
+	if grenade_cooldown>0: return
+	state.items.grenade-=1;grenade_cooldown=1.0
+	var target=aim
+	var delta=target-player.position
+	if delta.length()>18: target=player.position+delta.normalized()*18
+	var node=World.cylinder(world,player.position+Vector3(0,1,0),0.15,0.28,Color("c6b572"))
+	effects.append({"node":node,"type":"grenade","left":1.5,"duration":1.5,"start":player.position+Vector3(0,1,0),"target":target})
+
+func _explode(at: Vector3, radius: float, center_damage: float, edge_damage: float) -> void:
+	for e in enemies.duplicate():
+		var distance=e.pos.distance_to(at)
+		if distance<=radius:
+			var occluded=false
+			for ob in obstacles:
+				if _segment_rect(at,e.pos,ob.pos,ob.size): occluded=true;break
+			if not occluded: _damage_enemy(e,lerpf(center_damage,edge_damage,distance/radius))
+	var node=World.cylinder(world,at+Vector3(0,0.3,0),radius,0.5,Color("e6a759"))
+	var mat=node.material_override;mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.albedo_color.a=0.65;mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	effects.append({"node":node,"type":"blast","left":0.45,"duration":0.45})
+	_sound("boom")
+
+func _heal() -> void:
+	if state.items.medkit<=0: ui.toast("没有医疗包");return
+	if state.hp>=100: ui.toast("生命值已满");return
+	state.items.medkit-=1;state.hp=minf(100,state.hp+50);ui.toast("使用医疗包，生命 +50")
+
+func _update_residents(delta: float) -> void:
+	var alive_ids=[]
+	for person in state.residents:
+		alive_ids.append(person.id)
+		if not defenders.has(person.id):
+			var actor=World.actor(world,Color("78aa9b") if person.role!="civilian" else Color("a89d7a"),"guard")
+			defenders[person.id]={"node":actor,"cooldown":0.0,"role":person.role}
+		var actor_data=defenders[person.id]
+		if actor_data.role!=person.role:
+			actor_data.node.queue_free();actor_data.node=World.actor(world,Color("78aa9b"),"guard");actor_data.role=person.role
+		if person.role=="civilian":
+			actor_data.node.position=Vector3(-3.5+float(person.id%4)*1.3,0,5.5)
+			for enemy in enemies:
+				if enemy.pos.distance_to(actor_data.node.position)<1.1 and enemy.cooldown<=0:
+					person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=1.0
+			continue
+		var positions=[Vector3(-5,0,-10.5),Vector3(5,0,-10.5),Vector3(10.5,0,-5),Vector3(-10.5,0,-5),Vector3(-9,0,7),Vector3(9,0,7),Vector3(-4,0,10.5),Vector3(4,0,10.5)]
+		var at=positions[int(person.post)%positions.size()].rotated(Vector3.UP,float(guard_direction)*PI/2)
+		actor_data.node.position=at
+		actor_data.cooldown=maxf(0,actor_data.cooldown-delta)
+		if state.phase!="night" or person.training: continue
+		var ammo_type="rifle" if person.role=="rifleman" else "9mm"
+		var mag=15 if person.role=="rifleman" else 60
+		if int(person.clip)<=0 and actor_data.cooldown<=0:
+			var amount=mini(mag,int(state.warehouse_ammo[ammo_type]))
+			state.warehouse_ammo[ammo_type]-=amount;person.clip=amount
+			if amount>0: actor_data.cooldown=2.5
+		var target=_defense_target(at,18.0,at.normalized())
+		if not target.is_empty():
+			var direction=(target.pos-at).normalized();actor_data.node.rotation.y=atan2(direction.x,direction.z)
+			if actor_data.cooldown<=0 and int(person.clip)>0:
+				person.clip-=1;actor_data.cooldown=1.0 if person.role=="rifleman" else 0.16
+				_hitscan(at+Vector3(0,1.1,0),direction,18,30 if person.role=="rifleman" else 12,Color("9bdac5"))
+		for enemy in enemies:
+			if enemy.pos.distance_to(at)<1.1 and enemy.cooldown<=0:
+				person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=1.0
+	for person in state.residents.duplicate():
+		if person.hp<=0:
+			state.residents.erase(person);ui.toast("一位居民在守城中牺牲")
+	for id in defenders.keys():
+		if not id in alive_ids:
+			defenders[id].node.queue_free();defenders.erase(id)
+	for w in walls:
+		if not w.get("turret",false) or w.hp<=0: continue
+		w["gun_cooldown"]=maxf(0,float(w.get("gun_cooldown",0))-delta)
+		if state.phase!="night": continue
+		var clip=int(w.get("gun_clip",0))
+		if clip<=0 and w.gun_cooldown<=0:
+			var amount=mini(60,int(state.warehouse_ammo["9mm"]))
+			state.warehouse_ammo["9mm"]-=amount;w["gun_clip"]=amount
+			if amount>0: w.gun_cooldown=3.0
+		var target=_defense_target(w.pos,18,w.pos.normalized())
+		if not target.is_empty():
+			var direction=(target.pos-w.pos).normalized();w.turret_node.rotation.y=atan2(direction.x,direction.z)
+			if w.gun_cooldown<=0 and int(w.get("gun_clip",0))>0:
+				w.gun_clip-=1;w.gun_cooldown=0.2
+				_hitscan(w.pos+Vector3(0,2.1,0),direction,18,12,Color("f1c97e"))
+
+func _defense_target(at: Vector3, distance: float, forward: Vector3) -> Dictionary:
+	var chosen={};var best=distance
+	for enemy in enemies:
+		var direction=enemy.pos-at;direction.y=0
+		if direction.length()>best or direction.normalized().dot(forward)<0.2: continue
+		var blocked=false
+		for ob in obstacles:
+			if _segment_rect(at,enemy.pos,ob.pos,ob.size): blocked=true;break
+		if not blocked: chosen=enemy;best=direction.length()
+	return chosen
+
+func rotate_guard_posts() -> void:
+	guard_direction=(guard_direction+1)%4
+	ui.toast("主防方向已调整："+["北侧","东侧","南侧","西侧"][guard_direction])
+
+func _nearest_wall(distance: float = 5.0) -> Dictionary:
+	var best={};var closest=distance
+	for w in walls:
+		if w.hp<=0: continue
+		var d=w.pos.distance_to(player.position)
+		if d<closest: closest=d;best=w
+	return best
+
+func start_build(id: String) -> void:
+	if state.phase!="day": ui.toast("新设施与陷阱只能在白天部署");return
+	if id=="trap" and int(state.items.trap)<=0: ui.toast("没有爆破陷阱，白天搜索警务点获取");return
+	_cancel_build();build_mode=id
+	ghost=World.structure(world,"wall" if id=="trap" else id,Vector3.ZERO)
+	for child in ghost.get_children():
+		if child is MeshInstance3D:
+			var mat=child.material_override.duplicate();mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.albedo_color=Color(0.5,0.9,0.7,0.45);child.material_override=mat;child.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_update_ghost()
+
+func _update_ghost() -> void:
+	if not is_instance_valid(ghost): return
+	ghost.position=Vector3(roundf(aim.x/2)*2,0,roundf(aim.z/2)*2)
+	ghost.rotation.y=PI/2 if build_vertical else 0
+	ghost_valid=absf(ghost.position.x)<=17 and absf(ghost.position.z)<=17
+	var size=Vector2(0.9,0.9) if build_mode=="trap" else Catalog.BUILDINGS[build_mode].size
+	if build_vertical: size=Vector2(size.y,size.x)
+	for w in walls+placed_buildings:
+		if w.hp<=0: continue
+		var other_size=_wall_size(w) if w.id in ["wall","gate"] else Catalog.BUILDINGS[w.id].size
+		if absf(w.pos.x-ghost.position.x)<(other_size.x+size.x)*0.5-0.1 and absf(w.pos.z-ghost.position.z)<(other_size.y+size.y)*0.5-0.1: ghost_valid=false
+	for ob in obstacles:
+		if absf(ob.pos.x-ghost.position.x)<(ob.size.x+size.x)*0.5 and absf(ob.pos.z-ghost.position.z)<(ob.size.y+size.y)*0.5: ghost_valid=false
+	if _in_rect(player.position,ghost.position,size,0.5): ghost_valid=false
+
+func _place_build() -> void:
+	if not is_instance_valid(ghost) or not ghost_valid: ui.toast("这个位置无法放置");return
+	var at=ghost.position
+	if build_mode=="trap":
+		if state.items.trap<=0: ui.toast("爆破陷阱已用完");_cancel_build();return
+		state.items.trap-=1
+		var node=World.box(world,at+Vector3(0,0.08,0),Vector3(1.3,0.16,1.3),Color("a58f5f"))
+		World.ring(node,Vector3(0,0.03,0),1.0,Color("dda463"))
+		traps.append({"pos":at,"node":node,"kind":"trap","active":false})
+		ui.toast("爆破陷阱已部署：敌人靠近自动触发")
+		return
+	var err=state.pay_build(build_mode)
+	if not err.is_empty(): ui.toast(err);return
+	var d=Catalog.BUILDINGS[build_mode]
+	var node=World.structure(world,build_mode,at)
+	node.rotation.y=PI/2 if build_vertical else 0
+	var record={"id":build_mode,"pos":at,"hp":float(d.hp),"max_hp":float(d.hp),"node":node,"initial":false,"open":false,"vertical":build_vertical,"turret":false,"level":1,"uid":Time.get_ticks_msec()}
+	if build_mode in ["wall","gate"]: walls.append(record)
+	else:
+		placed_buildings.append(record)
+		state.buildings.append({"id":build_mode,"uid":record.uid,"hp":record.hp})
+	ui.toast("%s建造完成" % d.name)
+
+func _cancel_build() -> void:
+	build_mode=""
+	if is_instance_valid(ghost): ghost.queue_free()
+	ghost=null
+
+func install_turret() -> void:
+	if not construction.is_empty(): ui.toast("已有一项城防施工正在进行");return
+	if state.day<3: ui.toast("自动机枪在守住第二夜后开放");return
+	var w=_nearest_wall(4.5)
+	if w.is_empty() or w.id=="gate": ui.toast("请站到要安装机枪的墙段旁边");return
+	if w.turret or w.get("constructing",false): ui.toast("该墙段已有设备或正在施工");return
+	if state.gold<650 or state.stock.metal<10: ui.toast("需要650金币与10已入库金属");return
+	state.gold-=650;state.stock.metal-=10
+	w["constructing"]=true;construction.append({"wall":w,"kind":"turret","left":8.0})
+	ui.toast("自动机枪安装开始，8秒后上线")
+
+func upgrade_wall() -> void:
+	if not construction.is_empty(): ui.toast("已有一项城防施工正在进行");return
+	if state.day<2: ui.toast("守住首夜后开放围墙强化");return
+	var w=_nearest_wall(4.5)
+	if w.is_empty() or w.id=="gate": ui.toast("请靠近一段围墙");return
+	if w.level>=2 or w.get("constructing",false): ui.toast("该墙已强化或正在施工");return
+	if state.gold<120 or state.stock.metal<5: ui.toast("需要120金币与5已入库金属");return
+	state.gold-=120;state.stock.metal-=5
+	w["constructing"]=true;construction.append({"wall":w,"kind":"upgrade","left":8.0})
+	ui.toast("围墙强化开始，保持原剩余耐久比例")
+
+func _update_construction(delta: float) -> void:
+	for task in construction.duplicate():
+		var w=task.wall
+		if w.hp<=0:
+			state.gold+=650 if task.kind=="turret" else 120;state.stock.metal+=10 if task.kind=="turret" else 5
+			construction.erase(task);continue
+		task.left-=delta
+		if task.left>0: continue
+		w.constructing=false
+		if task.kind=="turret":
+			w.turret=true;w["turret_node"]=World.turret(world);w.turret_node.position=w.pos
+		else:
+			w.hp=float(w.hp)/float(w.max_hp)*700;w.max_hp=700;w.level=2
+			World.box(w.node,Vector3(0,0.6,0.35),Vector3(1.75,0.95,0.12),Color("7d9690"))
+		construction.erase(task)
+		ui.toast("城防施工完成")
+
+func _update_traps() -> void:
+	if state.phase!="night": return
+	for trap in traps.duplicate():
+		for enemy in enemies.duplicate():
+			if enemy.pos.distance_to(trap.pos)<2.0:
+				_explode(trap.pos,4.0,180,80)
+				trap.node.queue_free();traps.erase(trap);break
+
+func _tracer(from: Vector3, to: Vector3, color: Color) -> void:
+	var node=World.box(world,(from+to)*0.5,Vector3(0.035,0.035,maxf(0.1,from.distance_to(to))),color)
+	if from.distance_to(to)>0.1: node.look_at(to,Vector3.UP)
+	node.material_override=World.material(color,true)
+	effects.append({"node":node,"type":"tracer","left":0.065,"duration":0.065})
+	_flash(from,Color("f6cf83"),0.045)
+
+func _flash(at: Vector3, color: Color, duration: float) -> void:
+	var node=World.box(world,at,Vector3(0.24,0.24,0.24),color)
+	node.material_override=World.material(color,true)
+	effects.append({"node":node,"type":"flash","left":duration,"duration":duration})
+
+func _hurt_flash(actor: Node3D) -> void:
+	_flash(actor.position+Vector3(0,1.1,0),Color("d88164"),0.09)
+
+func _update_effects(delta: float) -> void:
+	for fx in effects.duplicate():
+		fx.left-=delta
+		if fx.type=="grenade":
+			var t=1.0-float(fx.left)/float(fx.duration)
+			fx.node.position=fx.start.lerp(fx.target,t)+Vector3(0,sin(t*PI)*4,0)
+			if fx.left<=0: _explode(fx.target,4,100,40)
+		elif fx.type=="blast":
+			fx.node.scale=Vector3.ONE*(1.2-float(fx.left)/float(fx.duration)*0.2)
+		if fx.left<=0:
+			fx.node.queue_free();effects.erase(fx)
+
+func _make_sounds() -> void:
+	for id in ["shot","boom","alarm","dawn"]:
+		var duration=0.075 if id=="shot" else (0.4 if id=="boom" else 0.55)
+		var bytes=PackedByteArray();var samples=int(22050*duration)
+		bytes.resize(samples*2)
+		for i in range(samples):
+			var t=float(i)/22050.0;var envelope=pow(1.0-float(i)/samples,2)
+			var wave=sin(t*TAU*(700 if id=="alarm" else 440))
+			if id in ["shot","boom"]: wave=randf_range(-1,1)*0.6+sin(t*TAU*(130 if id=="shot" else 55))*0.4
+			bytes.encode_s16(i*2,int(wave*envelope*9500))
+		var stream=AudioStreamWAV.new();stream.format=AudioStreamWAV.FORMAT_16_BITS;stream.mix_rate=22050;stream.data=bytes
+		sounds[id]=stream
+
+func _sound(id: String) -> void:
+	if DisplayServer.get_name()=="headless": return
+	var audio=AudioStreamPlayer.new();add_child(audio);audio.stream=sounds[id];audio.volume_db=-13 if id=="shot" else -8;audio.finished.connect(audio.queue_free);audio.play()
+
+func _pack_pos(p: Vector3) -> Array:
+	return [p.x,p.y,p.z]
+
+func _unpack_pos(a: Array) -> Vector3:
+	return Vector3(float(a[0]),float(a[1]),float(a[2]))
+
+func save_game() -> void:
+	var data={"player":_pack_pos(player.position),"enemies":[],"walls":[],"buildings":[],"pois":[],"traps":[],"spawn_left":spawn_left,"night_total":night_total,"spawn_timer":spawn_timer,"enemy_serial":enemy_serial,"guard_direction":guard_direction,"followers":[],"construction":[]}
+	for e in enemies: data.enemies.append({"id":e.id,"kind":e.kind,"hp":e.hp,"pos":_pack_pos(e.pos),"cooldown":e.cooldown})
+	for group in [[walls,"walls"],[placed_buildings,"buildings"]]:
+		for w in group[0]:
+			var packed={}
+			for key in w:
+				if key in ["node","turret_node"]: continue
+				packed[key]=_pack_pos(w.pos) if key=="pos" else w[key]
+			data[group[1]].append(packed)
+	for p in pois: data.pois.append({"id":p.id,"loot":p.loot.duplicate(),"people":p.people})
+	for t in traps: data.traps.append({"pos":_pack_pos(t.pos),"kind":t.kind})
+	for f in followers: data.followers.append({"pos":_pack_pos(f.node.position),"person_name":f.person_name,"hp":f.get("hp",80.0)})
+	for c in construction: data.construction.append({"index":walls.find(c.wall),"kind":c.kind,"left":c.left})
+	state.world_save=data
+	var result=state.save_to(save_path)
+	ui.toast("进度已保存到本机" if result==OK else "保存失败，请检查目录权限")
+
+func load_game() -> void:
+	if not state.load_from(save_path): ui.toast("尚未找到有效存档");return
+	_cancel_build()
+	world.queue_free()
+	walls=[];enemies=[];placed_buildings=[];followers=[];defenders={};traps=[];effects=[];construction=[]
+	_make_world()
+	var data=state.world_save
+	if data.is_empty(): return
+	player.position=_unpack_pos(data.player)
+	for w in walls: w.node.queue_free()
+	walls=[]
+	for group in [["walls",walls],["buildings",placed_buildings]]:
+		for packed in data.get(group[0],[]):
+			var w=packed.duplicate(true);w.pos=_unpack_pos(packed.pos)
+			w.node=World.structure(world,w.id,w.pos)
+			if w.get("vertical",false): w.node.rotation.y=PI/2
+			if w.get("open",false): w.node.position.y=-1.5
+			if w.get("turret",false): w.turret_node=World.turret(world);w.turret_node.position=w.pos
+			if float(w.hp)<=0: w.node.hide()
+			group[1].append(w)
+	for e in data.get("enemies",[]):
+		var record=_spawn_enemy(e.kind,_unpack_pos(e.pos));record.id=int(e.id);record.hp=float(e.hp);record.cooldown=float(e.cooldown)
+	for packed in data.get("pois",[]):
+		for p in pois:
+			if p.id==packed.id: p.loot=packed.loot;p.people=int(packed.people)
+	for t in data.get("traps",[]):
+		var at=_unpack_pos(t.pos);var node=World.box(world,at+Vector3(0,0.08,0),Vector3(1.3,0.16,1.3),Color("a58f5f"))
+		traps.append({"pos":at,"node":node,"kind":t.kind,"active":false})
+	for f in data.get("followers",[]):
+		var node=World.actor(world,Color("aaa789"));node.position=_unpack_pos(f.pos)
+		followers.append({"node":node,"person_name":f.person_name,"hp":f.get("hp",80.0)})
+	for c in data.get("construction",[]):
+		if int(c.index)>=0 and int(c.index)<walls.size(): construction.append({"wall":walls[int(c.index)],"kind":c.kind,"left":float(c.left)})
+	spawn_left=int(data.get("spawn_left",0));night_total=int(data.get("night_total",0));spawn_timer=float(data.get("spawn_timer",1));enemy_serial=int(data.get("enemy_serial",1000));guard_direction=int(data.get("guard_direction",0))
+	if state.phase=="night":
+		sun.light_energy=0.38;sun.light_color=Color("95b9c9");environment.environment.ambient_light_energy=0.48
+	else: sun.light_energy=1.25;sun.light_color=Color("ffe2ac");environment.environment.ambient_light_energy=0.65
+	ended=false;reload_left=0;ui.toast("已恢复保存时的完整进度")
+
+
+FILE: game/scripts/hud.gd
+
+extends CanvasLayer
+
+const Catalog = preload("res://scripts/catalog.gd")
+var game
+var root: Control
+var top_text: Label
+var resources: Label
+var objective: Label
+var weapon_text: Label
+var prompt: Label
+var toast_label: Label
+var toast_time = 0.0
+var modal: Control
+var modal_body: VBoxContainer
+var modal_title: Label
+var modal_subtitle: Label
+var shop_tab = "weapons"
+var is_open = false
+var minimap
+
+class TacticalMap extends Control:
+	var game
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO,size),Color("15282b"))
+		var center = size * 0.5
+		var factor = size.x / 126.0
+		for i in range(-2,3):
+			draw_line(Vector2(center.x+i*size.x/5,0),Vector2(center.x+i*size.x/5,size.y),Color(0.5,0.65,0.6,0.12))
+			draw_line(Vector2(0,center.y+i*size.y/5),Vector2(size.x,center.y+i*size.y/5),Color(0.5,0.65,0.6,0.12))
+		if game == null: return
+		draw_rect(Rect2(center-Vector2(12,12)*factor,Vector2(24,24)*factor),Color("899985"),false,1.3)
+		for p in game.pois:
+			var at = center+Vector2(p.pos.x,p.pos.z)*factor
+			draw_circle(at,3.2,Color("dfbb72") if not p.loot.is_empty() or p.people > 0 else Color("536460"))
+		for enemy in game.enemies:
+			if enemy.hp > 0:
+				draw_circle(center+Vector2(enemy.pos.x,enemy.pos.z)*factor,1.7,Color("dd836b"))
+		if is_instance_valid(game.player):
+			draw_circle(center+Vector2(game.player.position.x,game.player.position.z)*factor,4,Color("e9e5c7"))
+			draw_arc(center+Vector2(game.player.position.x,game.player.position.z)*factor,7,0,TAU,20,Color("edbb6b"),1.0)
+		draw_string(ThemeDB.fallback_font,Vector2(9,17),"N",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("d7dfca"))
+
+func _ready() -> void:
+	root = Control.new()
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	var theme = Theme.new()
+	var font = SystemFont.new()
+	font.font_names = PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","sans-serif"])
+	theme.default_font = font
+	theme.default_font_size = 16
+	root.theme = theme
+	var header = _panel(root,Color(0.055,0.1,0.11,0.95))
+	header.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	header.offset_left = 22
+	header.offset_right = -22
+	header.offset_top = 18
+	header.offset_bottom = 101
+	var h = HBoxContainer.new()
+	header.add_child(h)
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.offset_left=22; h.offset_right=-18; h.offset_top=10; h.offset_bottom=-10
+	h.add_theme_constant_override("separation",26)
+	var brand = VBoxContainer.new(); h.add_child(brand)
+	_label(brand,"余烬围城",24,Color("efdbab"))
+	_label(brand,"E M B E R H O L D  /  0 1",10,Color("849e96"))
+	var status = VBoxContainer.new(); h.add_child(status); status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	top_text = _label(status,"",18,Color("e8e4cf"))
+	resources = _label(status,"",14,Color("a9bcb0"))
+	_button(h,"采购与转职  [P]",func(): show_shop("weapons"))
+	_button(h,"入夜  [Enter]",func(): game.begin_night())
+	var missions = _panel(root,Color(0.055,0.1,0.11,0.9))
+	missions.position=Vector2(22,120); missions.size=Vector2(258,218)
+	var mv = _inset(missions,18)
+	_label(mv,"FIELD NOTES / 行动目标",11,Color("d5b579"))
+	objective = _label(mv,"",15,Color("c7d1bf")); objective.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	var map_panel = _panel(root,Color(0.055,0.1,0.11,0.9))
+	map_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	map_panel.offset_left=-222; map_panel.offset_right=-22; map_panel.offset_top=120; map_panel.offset_bottom=347
+	var mapv = _inset(map_panel,10)
+	_label(mapv,"SECTOR 07 / 城镇地图",11,Color("d5b579"))
+	minimap = TacticalMap.new(); minimap.game=game; minimap.custom_minimum_size=Vector2(180,180); mapv.add_child(minimap)
+	var footer = _panel(root,Color(0.055,0.1,0.11,0.94))
+	footer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	footer.offset_left=22; footer.offset_right=-22; footer.offset_top=-100; footer.offset_bottom=-18
+	var fv = _inset(footer,14)
+	weapon_text = _label(fv,"",18,Color("e6d9ba"))
+	_label(fv,"WASD 移动   Shift 冲刺   左键射击   R 换弹   E 交互   G 手雷   B 建造   P 采购   F5 保存 / F9 读取",12,Color("8ba79b"))
+	prompt = _label(root,"",18,Color("fff0bf"))
+	prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	prompt.offset_left=-440; prompt.offset_right=440; prompt.offset_top=-155; prompt.offset_bottom=-120; prompt.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	toast_label = _label(root,"",18,Color("f2ce86"))
+	toast_label.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	toast_label.offset_left=-440; toast_label.offset_right=440; toast_label.offset_top=110; toast_label.offset_bottom=146; toast_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	_make_modal()
+
+func _process(delta: float) -> void:
+	if game == null or game.state == null: return
+	var s = game.state
+	var time_text = "%02d:%02d" % [int(s.day_time)/60,int(s.day_time)%60] if s.phase == "day" else "剩余 %d / %d" % [game.enemies.size()+game.spawn_left,game.night_total]
+	top_text.text="第 %02d 天  ·  %s  %s     生命 %d     核心 %d" % [s.day,"白昼探索" if s.phase=="day" else "夜间防御",time_text,int(s.hp),int(s.core_hp)]
+	resources.text="金币 %d     食物 %d   淡水 %d   木材 %d   金属 %d     居民 %d/%d   协防 %d     背包 %d/8" % [s.gold,s.stock.food,s.stock.water,s.stock.wood,s.stock.metal,s.residents.size(),s.beds,s.count_role("rifleman")+s.count_role("gunner"),s.bag_slots()]
+	if s.phase == "day":
+		objective.text="白天没有僵尸。\n\n① 北门外旧街民居：物资与2名幸存者\n② 按 E 在核心存放物资\n③ 采购枪弹，补齐北墙缺口\n④ 警务点有手雷与爆破陷阱\n\n准备好后按 Enter 入夜。"
+	else:
+		objective.text="守住据点核心。\n\n优先处理奔跑者与破墙者。\n按 P 随时买弹药、训练协防。\n按 E 靠近墙体修复。\n手雷来自白天探索，不能购买。\n\n清完尸潮才进入黎明。"
+	var weapon_name = "应急撬棍"
+	var ammunition = "近战 / 免费"
+	if s.current_weapon != "melee":
+		var w = Catalog.WEAPONS[s.current_weapon]
+		weapon_name = w.name+"  Lv."+str(s.levels[s.current_weapon])
+		ammunition = "%d / %d" % [s.clips[s.current_weapon],s.ammo[w.ammo]]
+	weapon_text.text="%s     %s%s     |     手雷 %d   爆破陷阱 %d   医疗包 %d     |     仓库弹药 9mm:%d  步枪:%d" % [weapon_name,ammunition,"  · 换弹中" if game.reload_left>0 else "",s.items.grenade,s.items.trap,s.items.medkit,s.warehouse_ammo["9mm"],s.warehouse_ammo.rifle]
+	prompt.text=game.interaction_hint
+	toast_time-=delta
+	toast_label.visible=toast_time>0
+	minimap.queue_redraw()
+
+func toast(message: String) -> void:
+	toast_label.text=message; toast_time=4.5
+
+func _make_modal() -> void:
+	modal=Control.new(); root.add_child(modal)
+	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var shade=ColorRect.new(); modal.add_child(shade); shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); shade.color=Color(0.025,0.045,0.05,0.82)
+	var outer=_panel(modal,Color("16292c"))
+	outer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	outer.offset_left=150; outer.offset_right=-150; outer.offset_top=70; outer.offset_bottom=-105
+	var column=_inset(outer,28)
+	modal_title=_label(column,"",28,Color("ecdbac"))
+	modal_subtitle=_label(column,"",13,Color("9eb5a8"))
+	var scroll=ScrollContainer.new(); column.add_child(scroll); scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL; scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	modal_body=VBoxContainer.new(); scroll.add_child(modal_body); modal_body.size_flags_horizontal=Control.SIZE_EXPAND_FILL; modal_body.add_theme_constant_override("separation",12)
+	_button(column,"继续游戏  [P / Esc]",close)
+	modal.hide()
+
+func close() -> void:
+	is_open=false; modal.hide()
+
+func clear_body(title: String, subtitle: String) -> void:
+	for child in modal_body.get_children(): child.queue_free()
+	modal_title.text=title; modal_subtitle.text=subtitle
+	is_open=true; modal.show()
+
+func show_intro() -> void:
+	clear_body("余烬围城  /  EMBERHOLD","原生 3D 单机试玩 · 3 个昼夜 · 程序化美术 · 进度保存在本机")
+	_label(modal_body,"白天去城镇寻找物资和幸存者，夜晚守住这座城。",22,Color("e2d5b6"))
+	_label(modal_body,"你只有 500 金币和一把撬棍。先按 P 买手枪与弹药，走出据点，靠近物资箱按住 E 搜查。\n\n带人回来后，靠近中央仓库按 E 入库和接收。第一次守城后，你就有钱把幸存者训练成步枪手。\n\n北墙有两个缺口；B 建造，鼠标选择位置，左键确认，右键取消。南门可按 E 开关。\n\n手雷与爆破陷阱只能在城镇里找到。先探索、再布防，按 Enter 可以提前入夜。",17,Color("b8cabb"))
+	_button(modal_body,"开始生存  →",close)
+	_button(modal_body,"读取本机存档",func(): game.load_game();close())
+
+func show_shop(tab: String = "weapons") -> void:
+	shop_tab=tab
+	clear_body("采购 · 转职 · 防御整备","时间已暂停  /  金币来自夜间击杀  /  手雷和陷阱只能探索获取")
+	var tabs=HBoxContainer.new(); modal_body.add_child(tabs)
+	for def in [["weapons","个人武器"],["units","协防转职"],["defense","城墙火力"],["build","建筑生产"],["supply","补给与存档"]]:
+		_button(tabs,def[1],show_shop.bind(def[0]))
+	var s=game.state
+	if tab=="weapons":
+		for id in Catalog.WEAPONS:
+			var w=Catalog.WEAPONS[id]
+			_card(w.name,"伤害 %d · 弹匣 %d · 使用 %s 弹药\n购买不附赠子弹，按 R 装填。" % [w.damage,w.mag,w.ammo],"%d 金币" % w.price,func(): game.buy(id);show_shop(shop_tab))
+		_card("升级当前个人武器","II 级伤害 +25%；III 级伤害 +50% 并扩大弹匣。\n首夜后开放 II 级，第三夜后开放 III 级。","200 / 450 金币",func(): game.report(s.upgrade_weapon(),"武器升级完成");show_shop(shop_tab))
+	elif tab=="units":
+		_label(modal_body,"普通幸存者 %d  ·  步枪手 %d  ·  机枪手 %d  ·  训练中 %d" % [s.count_role("civilian"),s.count_role("rifleman"),s.count_role("gunner"),s.training.size()],17,Color("dec18b"))
+		_card("守城步枪手","300 金币 + 1 名普通幸存者，训练 10 秒。\n自带绑定步枪，使用仓库步枪弹，总人口不变。","300 金币 + 1人",func(): game.report(s.train("rifleman"),"训练开始，10秒后步枪手自动驻防");show_shop(shop_tab))
+		_card("机枪手","550 金币 + 1 名普通幸存者，第二夜后开放。\n连续火力，使用仓库 9mm 弹药。","550 金币 + 1人",func(): game.report(s.train("gunner"),"机枪手训练开始");show_shop(shop_tab))
+		_card("驻防方向轮换","切换协防人员的主防方向：北 → 东 → 西 → 南。\n战斗职业不再承担农务与取水，仍消耗食物淡水。","免费调整",func(): game.rotate_guard_posts();show_shop(shop_tab))
+	elif tab=="defense":
+		_card("墙载自动机枪","第二夜后开放，无需幸存者。\n靠近要安装的墙段购买，消耗仓库9mm。","650 金币 + 10金属",func(): game.install_turret();show_shop(shop_tab))
+		_card("强化最近围墙","首夜后开放，耐久上限 300 → 700。\n保留原耐久比例，夜间需要8秒施工。","120 金币 + 5金属",func(): game.upgrade_wall();show_shop(shop_tab))
+		_card("爆破陷阱 · 探索专属","只有探索警务点才能获得。白天按下方按钮部署。\n僵尸进入范围自动引爆，触发后消失。","库存 %d 件" % s.items.trap,func(): close();game.start_build("trap"))
+	elif tab=="build":
+		for id in Catalog.BUILDINGS:
+			var b=Catalog.BUILDINGS[id]
+			_card(b.name,b.desc,"%d金币 + %d木材 + %d金属" % [b.price,b.wood,b.metal],func(): close();game.start_build(id))
+		_card("安排1名农夫","需要已建成的农田和待命普通幸存者。","每人每天最多4食物",func(): game.report(s.assign_job("farm"),"农夫已安排");show_shop(shop_tab))
+		_card("安排1名取水工","需要已建成的取水站和待命普通幸存者。","每人每天最多4淡水",func(): game.report(s.assign_job("water"),"取水工已安排");show_shop(shop_tab))
+	else:
+		for id in Catalog.SUPPLIES:
+			var item=Catalog.SUPPLIES[id]
+			_card(item.name,"直接送达主角战斗栏。","%d 金币" % item.price,func(): game.buy(id);show_shop(shop_tab))
+		_card("仓库步枪弹 ×60","给步枪手供弹，采购后会正常装填。","90 金币",func(): game.buy("ammo_rifle",true);show_shop(shop_tab))
+		_card("仓库9mm ×60","给机枪手和墙载自动机枪供弹。","60 金币",func(): game.buy("ammo9",true);show_shop(shop_tab))
+		_card("保存当前进度","保留位置、居民、夜间敌人、墙体与探索库存。","本机单槽",func(): game.save_game();show_shop(shop_tab))
+		_card("读取上次保存","将整体恢复到保存时刻。","本机存档",func(): game.load_game();close())
+
+func show_result(won: bool) -> void:
+	clear_body("黎明仍在前方" if not won else "余烬不灭 · 试炼完成","本轮结束  /  可以读取存档或重新开始")
+	_label(modal_body,"守住了 %d 个夜晚，消灭 %d 只感染者。\n居民 %d 人，协防 %d 人，剩余金币 %d。" % [game.state.day-1,game.state.total_kills,game.state.residents.size(),game.state.count_role("rifleman")+game.state.count_role("gunner"),game.state.gold],21,Color("d7d4b8"))
+	_button(modal_body,"继续经营" if won else "读取最近保存",func():
+		if won: game.ended=false
+		else: game.load_game()
+		close())
+	_button(modal_body,"重新开始",func(): game.get_tree().reload_current_scene())
+
+func _card(title: String, description: String, price: String, action: Callable) -> void:
+	var p=_panel(modal_body,Color("203638")); p.custom_minimum_size.y=103
+	var h=HBoxContainer.new(); p.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left=16;h.offset_right=-16;h.offset_top=12;h.offset_bottom=-12
+	var v=VBoxContainer.new();h.add_child(v);v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_label(v,title,18,Color("e0d9ba"))
+	_label(v,description,13,Color("a6bcaf"))
+	_button(h,price+"  →",action)
+
+func _panel(parent: Node, color: Color) -> PanelContainer:
+	var p=PanelContainer.new();parent.add_child(p)
+	var style=StyleBoxFlat.new(); style.bg_color=color; style.corner_radius_top_left=10;style.corner_radius_top_right=10;style.corner_radius_bottom_left=10;style.corner_radius_bottom_right=10;style.border_color=Color(0.55,0.65,0.55,0.25);style.set_border_width_all(1)
+	style.content_margin_left=12;style.content_margin_right=12;style.content_margin_top=10;style.content_margin_bottom=10
+	p.add_theme_stylebox_override("panel",style)
+	return p
+
+func _inset(parent: Control, margin: int) -> VBoxContainer:
+	var m=MarginContainer.new(); parent.add_child(m);m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side in ["left","right","top","bottom"]: m.add_theme_constant_override("margin_"+side,margin)
+	var v=VBoxContainer.new();m.add_child(v);v.add_theme_constant_override("separation",8)
+	return v
+
+func _label(parent: Node, text: String, font_size: int, color: Color) -> Label:
+	var l=Label.new();parent.add_child(l);l.text=text;l.add_theme_font_size_override("font_size",font_size);l.add_theme_color_override("font_color",color);l.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	return l
+
+func _button(parent: Node, text: String, action: Callable) -> Button:
+	var b=Button.new();parent.add_child(b);b.text=text;b.custom_minimum_size=Vector2(138,40);b.mouse_default_cursor_shape=Control.CURSOR_POINTING_HAND;b.focus_mode=Control.FOCUS_NONE
+	var normal=StyleBoxFlat.new();normal.bg_color=Color("344b43");normal.set_corner_radius_all(6);normal.content_margin_left=15;normal.content_margin_right=15;normal.content_margin_top=8;normal.content_margin_bottom=8
+	var hover=normal.duplicate();hover.bg_color=Color("55664c")
+	b.add_theme_stylebox_override("normal",normal);b.add_theme_stylebox_override("hover",hover);b.add_theme_stylebox_override("pressed",hover);b.add_theme_color_override("font_color",Color("e6d8b5"));b.add_theme_font_size_override("font_size",14);b.pressed.connect(action)
+	return b
+
+
+FILE: game/tests/test_rules.gd
+
+extends SceneTree
+
+var failures: Array[String] = []
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		failures.append(message)
+		printerr("FAIL: " + message)
+
+func _init() -> void:
+	var script = load("res://scripts/game_state.gd")
+	if script == null:
+		printerr("FAIL: game_state.gd 尚未实现，无法满足购买/转职/探索规则")
+		quit(1)
+		return
+	var s = script.new()
+	check(s.gold == 500 and s.residents.size() == 0, "新档固定500金币且无居民")
+	var before = s.gold
+	check(not s.buy("rifle").is_empty() and s.gold == before, "余额不足不能扣款")
+	check(not s.buy("grenade").is_empty() and s.gold == before, "探索手雷不能购买")
+	check(not s.train("rifleman").is_empty(), "无人时不能训练")
+	s.add_resident("林舟")
+	s.add_resident("许安")
+	check(s.train("rifleman").is_empty(), "有平民有钱可训练")
+	check(s.gold == 200 and s.residents.size() == 2, "训练扣300且总人口不变")
+	check(not s.train("rifleman").is_empty(), "余额不足不可再次训练")
+	s.advance_training(11.0)
+	check(s.count_role("rifleman") == 1 and s.count_role("civilian") == 1, "同一居民变为步枪手")
+	s.reward_kill(42, 15)
+	s.reward_kill(42, 15)
+	check(s.gold == 215, "同一敌人只发一次金币")
+	s.bag = {"food": 12, "water": 12, "wood": 20, "metal": 10}
+	check(s.bag_slots() == 8, "资源堆叠占8格")
+	check(not s.loot("wood", 10), "满包不能加新格")
+	check(s.stock.food == 6, "未入库资源不计仓库")
+	s.deposit()
+	check(s.stock.food == 18 and s.bag.is_empty(), "一键入库")
+	s.dawn()
+	check(s.stock.food == 15 and s.stock.water == 15, "所有职业和主角都扣食水")
+	var snapshot = s.snapshot()
+	var restored = script.new()
+	restored.restore(snapshot)
+	check(restored.gold == s.gold and restored.residents == s.residents, "恢复金币与居民职业")
+	restored.reward_kill(42, 15)
+	check(restored.gold == s.gold, "恢复后不会重复奖励")
+	if failures.is_empty():
+		print("PASS: 规则测试全部通过（购买、转职、奖励、背包、日耗与恢复）")
+	quit(0 if failures.is_empty() else 1)
+
+
+FILE: game/tests/smoke.gd
+
+extends SceneTree
+
+var failures: Array[String] = []
+
+func check(ok: bool, message: String) -> void:
+	if not ok: failures.append(message);printerr("FAIL: "+message)
+	else: print("PASS: "+message)
+
+func _init() -> void:
+	call_deferred("run")
+
+func run() -> void:
+	var scene=load("res://main.tscn")
+	if scene==null: printerr("FAIL: main.tscn cannot load");quit(1);return
+	var g=scene.instantiate();root.add_child(g)
+	await process_frame
+	g.save_path="user://integration_test_save.json"
+	g.ui.close();g.set_physics_process(false)
+	check(g.enemies.is_empty() and g.state.phase=="day","白天场景没有僵尸")
+	check(g.pois.size()>=6 and g.walls.size()>30,"真实城镇地点与围墙已生成")
+	var p=g.pois[0]
+	g._search_poi(p)
+	check(g.state.bag.get("food",0)>0 and g.followers.size()==2,"搜索获得食物且两名幸存者开始跟随")
+	g.player.position=Vector3(0,0,5)
+	for f in g.followers.duplicate():
+		g.state.add_resident(f.person_name);f.node.queue_free();g.followers.erase(f)
+	g.state.deposit()
+	check(g.state.residents.size()==2 and g.state.stock.food>6,"入库与接收居民生效")
+	g.begin_night();g.spawn_left=0
+	var e=g._spawn_enemy("walker",Vector3(6,0,-13))
+	var wall={}
+	for w in g.walls:
+		if w.pos.distance_to(Vector3(6,0,-12))<0.1: wall=w;break
+	var old_hp=float(wall.hp)
+	g._update_enemy(e,0.5)
+	check(float(wall.hp)<old_hp,"僵尸遇到封闭墙段会拆墙")
+	var before_gold=g.state.gold
+	g._damage_enemy(e,100)
+	check(g.state.gold==before_gold+15 and g.enemies.is_empty(),"场景击杀实际发金币并移除敌人")
+	g.state.gold=1500;g.state.stock.metal=30;g.state.day=3
+	check(g.state.train("rifleman").is_empty(),"场景中可训练步枪手")
+	g.state.advance_training(11)
+	g.state.warehouse_ammo.rifle=60
+	g._update_residents(0.1)
+	g._spawn_enemy("walker",Vector3(-5,0,-17))
+	for i in range(12): g._update_residents(1.0)
+	check(g.enemies.is_empty() and g.state.warehouse_ammo.rifle<60,"协防会自主装填射击并消耗仓库弹药")
+	g.player.position=Vector3(-6,0,-10)
+	var population=g.state.residents.size()
+	g.install_turret();g._update_construction(9)
+	var has_turret=false
+	for w in g.walls:
+		if w.turret: has_turret=true
+	check(has_turret and g.state.residents.size()==population,"墙载自动机枪施工完成且不占人口")
+	g.state.phase="day";g.state.items.trap=1;g.aim=Vector3(-4,0,-16)
+	g.start_build("trap");g._update_ghost();g._place_build();g._cancel_build()
+	check(g.traps.size()==1 and g.state.items.trap==0,"白天消耗一件探索陷阱进行实体部署")
+	g.state.phase="night"
+	g._spawn_enemy("walker",Vector3(-4,0,-16))
+	g._update_traps()
+	check(g.traps.is_empty() and g.enemies.is_empty(),"一次性陷阱触发爆炸后消失")
+	g.state.items.grenade=1;g.aim=Vector3(0,0,-18)
+	g._spawn_enemy("walker",Vector3(0,0,-18))
+	g._throw_grenade();g._update_effects(1.6)
+	check(g.state.items.grenade==0 and g.enemies.is_empty(),"投掷手雷真实爆炸并消耗库存")
+	g.spawn_left=0
+	g.state.phase="night"
+	g._spawn_enemy("brute",Vector3(10,0,-20))
+	g._update_night(0.01)
+	check(g.state.phase=="night","有残敌时不能进入白天")
+	for enemy in g.enemies.duplicate(): g._damage_enemy(enemy,10000)
+	g._update_night(0.01)
+	check(g.state.phase=="day","全夜敌人清完后进入无僵尸白天")
+	g.state.gold=777;g.save_game();g.state.gold=0;g.load_game()
+	check(g.state.gold==777 and g.state.count_role("rifleman")==1,"真实存档读取保留金币与转职身份")
+	await process_frame
+	print("INTEGRATION: %d failures" % failures.size())
+	g.queue_free()
+	await process_frame
+	quit(0 if failures.is_empty() else 1)
+

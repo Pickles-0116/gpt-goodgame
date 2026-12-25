@@ -1,0 +1,18 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+FAIL: 搜索到的子弹直接进入个人备用弹药
+FAIL: 应急帐篷可支付并增加两个床位
+FAIL: 扩建床位后第三名幸存者可以入籍
+PASS: 农田可以在营地内实际建造
+PASS: 已建农田可以分配农夫
+FAIL: 农夫会走到实际农田而非站在核心待命
+FAIL: 居民支持逐人分配和撤回岗位
+FAIL: 北侧缺口有可用的修门入口
+PASS: 按3随时切换撬棍并取消装填
+FAIL: 按5能装备第四种枪械
+FAIL: H键能打开含换枪说明的操作教程
+FAIL: 独立的白天街头遭遇系统已经接入
+FAIL: 教学首夜最多12只感染者
+FAIL: 首夜分小批来袭，批次之间有至少10秒整备时间
+FAIL: 首夜结算有一次性守城奖金补足次日发展预算
+SURVIVAL V03: 15 checks, 12 failures

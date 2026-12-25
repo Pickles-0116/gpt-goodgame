@@ -1,0 +1,33 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS: R1 all northern random spawn positions are navigable
+PASS: R1 stuck recovery keeps enemy identity health and reward state
+PASS: R1 complete tutorial wave reaches defense range and clears all 12 enemies
+PASS: R2 buying an owned gun reequips it without charging or losing its magazine
+R3 SAVED 保存失败，请检查目录权限 stored=[{ "left": 0.9, "duration": 1.5, "start": [0.0, 1.0, -10.0], "target": [0.0, 0.0, -18.0] }]
+R3 LOADED true 已恢复保存时的完整进度 stored=[] item=0.0
+FAIL: R3 midflight grenade restores with remaining fuse
+PASS: R3 restored grenade detonates once and damages saved enemy
+PASS: R3 restored detonation cannot award the same kill twice
+PASS: R4 dodge cannot pass through an intact wall
+PASS: R4 dodge cannot pass through an enemy
+PASS: R5 rotated new gate collision follows its four metre model
+PASS: R5 loaded original gate preserves six metre span
+PASS: R6 completed farm output survives retraining and dawn consumption
+PASS: R6 both production types survive save and training across dawn
+PASS: Training death immediately refunds the paid fee
+PASS: Loading preserves integer resident identifiers for recruitment and placement
+PASS: R7 destruction stops the assigned production job
+PASS: R8 partial rescue displays exactly the remaining survivor
+PASS: R8 dawn does not refill an exhausted container
+PASS: R8 loading an exhausted point hides original survivors and crate
+R9 这个位置无法放置 phase=night
+FAIL: R9 repeated placement cannot stack traps on the same cell
+PASS: R10 daytime recovery returns one unused trap
+PASS: R11 result panel cannot be dismissed into a frozen scene
+PASS: R11 pause and escape preserve the result recovery actions
+PASS: R11 failed load keeps the restart action reachable
+SCRIPT ERROR: Attempt to call function 'store_string' in base 'null instance' on a null instance.
+   at: run (res://tests/regressions.gd:133)
+   GDScript backtrace (most recent call first):
+       [0] run (res://tests/regressions.gd:133)

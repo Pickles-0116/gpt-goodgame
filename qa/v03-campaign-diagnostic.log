@@ -1,0 +1,19 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+{"core":1000.0,"gold":420,"night":1,"player_hp":100.0,"remaining":0,"residents":2,"ticks":1875}
+{"core":1000.0,"gold":280,"night":2,"player_hp":100.0,"remaining":0,"residents":2,"ticks":2214}
+SUPPORT 150 pos=(8.974357, 0.0, -3.937121) breaches=[] core=1000.0 ammo={ "9mm": 120, "rifle": 42, "shell": 6 } clip={ "pistol": 8 }
+SUPPORT 300 pos=(-7.651936, 0.0, -6.122735) breaches=[] core=1000.0 ammo={ "9mm": 108, "rifle": 42, "shell": 6 } clip={ "pistol": 8 }
+SUPPORT 450 pos=(-8.996236, 0.0, 3.886868) breaches=[] core=1000.0 ammo={ "9mm": 96, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 600 pos=(-8.996236, 0.0, 3.886868) breaches=[] core=1000.0 ammo={ "9mm": 84, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 750 pos=(-8.996236, 0.0, 3.886868) breaches=[] core=1000.0 ammo={ "9mm": 72, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 900 pos=(-8.996236, 0.0, 3.886868) breaches=[] core=1000.0 ammo={ "9mm": 60, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 1050 pos=(-8.996236, 0.0, 3.886868) breaches=[[12.0, 0.0, -2.0]] core=1000.0 ammo={ "9mm": 48, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 1200 pos=(-8.996236, 0.0, 3.886868) breaches=[[12.0, 0.0, -2.0], [0.0, 0.0, 12.0]] core=1000.0 ammo={ "9mm": 36, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 1350 pos=(-8.996236, 0.0, 3.886868) breaches=[[12.0, 0.0, -2.0], [12.0, 0.0, 0.0], [0.0, 0.0, 12.0]] core=992.0 ammo={ "9mm": 24, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 1500 pos=(-8.996236, 0.0, 3.886868) breaches=[[12.0, 0.0, -2.0], [12.0, 0.0, 0.0], [0.0, 0.0, 12.0]] core=972.0 ammo={ "9mm": 12, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 1650 pos=(-8.996236, 0.0, 3.886868) breaches=[[12.0, 0.0, -2.0], [12.0, 0.0, 0.0], [0.0, 0.0, 12.0]] core=836.0 ammo={ "9mm": 60, "rifle": 42, "shell": 6 } clip={ "pistol": 7 }
+SUPPORT 1800 pos=(-8.996236, 0.0, 3.886868) breaches=[[-4.0, 0.0, 12.0], [12.0, 0.0, -2.0], [12.0, 0.0, 0.0], [0.0, 0.0, 12.0]] core=624.0 ammo={ "9mm": 48, "rifle": 42, "shell": 6 } clip={ "pistol": 6 }
+SUPPORT 1950 pos=(-8.996236, 0.0, 3.886868) breaches=[[-4.0, 0.0, 12.0], [12.0, 0.0, -4.0], [12.0, 0.0, -2.0], [12.0, 0.0, 0.0], [12.0, 0.0, 2.0], [0.0, 0.0, 12.0]] core=368.0 ammo={ "9mm": 36, "rifle": 42, "shell": 6 } clip={ "pistol": 6 }
+{"core":-4.0,"gold":250,"night":3,"player_hp":100.0,"remaining":27,"residents":4,"ticks":2077}
+FAIL: 无法在实际场景模拟中清完第3夜

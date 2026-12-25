@@ -1,0 +1,13 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+OpenGL API 3.3.0 NVIDIA 546.30 - Compatibility - Using Device: NVIDIA - NVIDIA GeForce RTX 3060 Laptop GPU
+
+PASS: 持续移动输入在真实帧中即时驱动角色
+PASS: 鼠标真实点击进入采购界面
+PASS: 点击商品实际完成采购
+PASS: 买到弹药自动开始装填
+PASS: 关闭采购后装填在真实时间完成
+PASS: 轻按E完成搜索并让幸存者跟随
+AIM_REPLAY expected=(893.2197, 299.593) input=(893.2197, 299.593) player=(4.0, 0.0, -8.0) enemy=(3.956975, 0.0, -17.80639)
+FIRE_REPLAY aim=(3.974915, 0.0, -17.78875) clip=7 hp=-12.0 blocked_ui=false reload=-0.0
+PASS: 真实鼠标目标与连续开火能击杀目标
+INPUT_REPLAY: 0 failures; render_fps=149

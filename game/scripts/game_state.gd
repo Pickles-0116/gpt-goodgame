@@ -1,0 +1,354 @@
+extends RefCounted
+
+const Catalog = preload("res://scripts/catalog.gd")
+var gold = 500
+var day = 1
+var phase = "day"
+var hp = 100.0
+var core_hp = 1000.0
+var day_time = 240.0
+var stock = {"food":6, "water":6, "wood":0, "metal":0}
+var bag = {}
+var items = {"grenade":0, "trap":0, "foam":0, "repairkit":0, "medkit":0}
+var ammo = {"9mm":0, "rifle":0, "shell":0}
+var warehouse_ammo = {"9mm":0, "rifle":0, "shell":0}
+var weapons: Array = []
+var levels = {}
+var clips = {}
+var current_weapon = "melee"
+var residents: Array = []
+var training: Array = []
+var rewarded: Array = []
+var completed = {}
+var buildings: Array = []
+var beds = 2
+var shortage = 0
+var total_kills = 0
+var next_resident_id = 1
+var world_save = {}
+
+func buy(id: String, warehouse: bool = false) -> String:
+	if Catalog.WEAPONS.has(id):
+		if id in weapons:
+			current_weapon = id
+			return ""
+		var price = int(Catalog.WEAPONS[id].price)
+		if gold < price:
+			return "金币不足，需要 %d 金币" % price
+		gold -= price
+		weapons.append(id)
+		levels[id] = 1
+		clips[id] = 0
+		current_weapon = id
+		return ""
+	if Catalog.SUPPLIES.has(id):
+		var d = Catalog.SUPPLIES[id]
+		if gold < d.price:
+			return "金币不足"
+		gold -= int(d.price)
+		if id == "medkit":
+			items.medkit += 1
+		elif warehouse:
+			warehouse_ammo[d.ammo] += int(d.amount)
+		else:
+			ammo[d.ammo] += int(d.amount)
+		return ""
+	return "该物品不能采购；战术道具需要白天探索获取"
+
+func upgrade_weapon() -> String:
+	if current_weapon == "melee":
+		return "请先装备需要升级的枪械"
+	var level = int(levels[current_weapon])
+	if level >= 3:
+		return "武器已满级"
+	if day <= 1 or (level == 2 and day <= 3):
+		return "需要守住更多夜晚才能升级"
+	var price = 200 if level == 1 else 450
+	if gold < price:
+		return "金币不足，需要 %d" % price
+	gold -= price
+	levels[current_weapon] = level + 1
+	return ""
+
+func add_resident(person_name: String = "", survivor_id: String = "") -> int:
+	if residents.size() >= beds or residents.size() >= 20:
+		return -1
+	for person in residents:
+		if not survivor_id.is_empty() and person.get("survivor_id", "") == survivor_id:
+			return -1
+	var id = next_resident_id
+	next_resident_id += 1
+	residents.append({"id":id, "survivor_id":survivor_id if not survivor_id.is_empty() else "resident-%d" % id, "name":person_name if not person_name.is_empty() else ["林舟","许安","陈禾","江岚","沈川","周宁"][id % 6], "role":"civilian", "hp":80.0, "job":"idle", "training":false, "post":0, "clip":0})
+	return id
+
+func count_role(role: String) -> int:
+	var n = 0
+	for person in residents:
+		if person.role == role:
+			n += 1
+	return n
+
+func train(role: String) -> String:
+	if not role in ["rifleman", "gunner"]:
+		return "未知协防职业"
+	if role == "gunner" and day < 3:
+		return "机枪手在守住第二夜后开放"
+	if count_role("rifleman") + count_role("gunner") + training.size() >= 8:
+		return "协防人数已达8人上限"
+	var price = 300 if role == "rifleman" else 550
+	if gold < price:
+		return "金币不足，需要 %d" % price
+	var candidate = null
+	for person in residents:
+		if person.role == "civilian" and not person.training and not person.has("care"):
+			candidate = person
+			if person.job == "idle":
+				break
+	if candidate == null:
+		return "需要1名已入籍、未在训练的普通幸存者"
+	gold -= price
+	_preserve_work(candidate)
+	candidate.training = true
+	candidate.job = "idle"
+	training.append({"id":candidate.id, "role":role, "left":10.0, "price":price})
+	return ""
+
+func advance_training(delta: float) -> void:
+	for task in training.duplicate():
+		var candidate = null
+		for person in residents:
+			if person.id == task.id and person.hp > 0: candidate = person;break
+		if candidate == null:
+			gold += int(task.price)
+			training.erase(task)
+			continue
+		task.left -= delta
+		if task.left > 0:
+			continue
+		for person in residents:
+			if person.id == task.id:
+				person.hp = float(person.hp) / 80.0 * (100.0 if task.role == "rifleman" else 120.0)
+				person.role = task.role
+				person.training = false
+				person.post = count_role("rifleman") + count_role("gunner") - 1
+		training.erase(task)
+
+func remove_resident(person: Dictionary) -> void:
+	if person.has("survivor_id"):
+		completed["gone/"+str(person.survivor_id)] = true
+	residents.erase(person)
+	advance_training(0.0)
+
+# Keep each completed output with its original production type, including old saves.
+func _preserve_work(person: Dictionary) -> void:
+	if not person.has("production"): person["production"] = {}
+	var work = float(person.get("work", 0.0))
+	if work > 0 and person.job in ["farm", "water"]:
+		person.production[person.job] = float(person.production.get(person.job, 0.0)) + work
+	person["work"] = 0.0
+
+func reconcile_jobs() -> void:
+	var capacity = {"farm":0, "water":0}
+	for b in buildings:
+		if capacity.has(b.id) and float(b.get("hp", 0)) > 0: capacity[b.id] += 2
+	for person in residents:
+		_preserve_work(person)
+		if not person.job in ["farm", "water"]: continue
+		if person.role != "civilian" or person.training or capacity[person.job] <= 0:
+			person.job = "idle"
+		else: capacity[person.job] -= 1
+
+func advance_work(delta: float) -> void:
+	reconcile_jobs()
+	for person in residents:
+		if person.job in ["farm", "water"] and not person.has("care"):
+			person.production[person.job] = minf(4.0, float(person.production.get(person.job, 0.0)) + delta / 60.0)
+
+func bag_slots(candidate = null) -> int:
+	if candidate == null:
+		candidate = bag
+	var slots = 0
+	for key in candidate:
+		slots += int(ceil(float(candidate[key]) / float(Catalog.STACK.get(key, 2))))
+	return slots
+
+func loot(id: String, amount: int) -> bool:
+	if amount<=0: return false
+	if id in ["ammo9","ammo_rifle","ammo_shell"]:
+		var ammo_type=Catalog.SUPPLIES[id].ammo
+		if int(ammo[ammo_type])+amount>600: return false
+		ammo[ammo_type]+=amount
+		return true
+	if id == "grenade":
+		if items.grenade + amount > 6:
+			return false
+		items.grenade += amount
+		return true
+	if id in ["medkit","bandage","hemostat","cleanser","painkiller","antibiotic","antidote","flare","meal"]:
+		items[id] = int(items.get(id, 0)) + amount
+		return true
+	var changed = bag.duplicate()
+	changed[id] = int(changed.get(id, 0)) + amount
+	if bag_slots(changed) > 8:
+		return false
+	bag = changed
+	return true
+
+func deposit() -> void:
+	for key in bag:
+		if key in ["food","water","wood","metal","cloth","rubber","tendon","bone","medical"]:
+			stock[key] = int(stock.get(key, 0)) + int(bag[key])
+		else:
+			items[key] = int(items.get(key, 0)) + int(bag[key])
+	bag.clear()
+
+func reward_kill(enemy_id: int, amount: int) -> void:
+	if enemy_id in rewarded:
+		return
+	rewarded.append(enemy_id)
+	gold += amount
+	total_kills += 1
+
+func pay_build(id: String) -> String:
+	if not Catalog.BUILDINGS.has(id):
+		return "未知建筑"
+	var d = Catalog.BUILDINGS[id]
+	if gold < d.price or stock.wood < d.wood or stock.metal < d.metal:
+		return "缺少金币或已入库建材：需要 %d金币 / %d木材 / %d金属" % [d.price, d.wood, d.metal]
+	for key in ["cloth","medical"]:
+		if int(stock.get(key,0)) < int(d.get(key,0)):
+			return "还需要 %d %s入库" % [int(d[key]), Catalog.RES_NAMES[key]]
+	for key in ["cloth","medical"]:
+		if d.has(key): stock[key] -= int(d[key])
+	gold -= int(d.price)
+	stock.wood -= int(d.wood)
+	stock.metal -= int(d.metal)
+	if id == "house":
+		beds += 4
+	elif id == "tent":
+		beds += 2
+	return ""
+
+func assign_job(job: String) -> String:
+	if not job in ["farm", "water"]: return "未知生产岗位"
+	reconcile_jobs()
+	var valid_building = "farm" if job == "farm" else "water"
+	var capacity = 0
+	for b in buildings:
+		if b.id == valid_building and float(b.get("hp", 1)) > 0:
+			capacity += 2
+	var working = 0
+	for person in residents:
+		if person.job == job:
+			working += 1
+	if working >= capacity:
+		return "需要建造相应生产建筑，或岗位已满"
+	for person in residents:
+		if person.role == "civilian" and not person.training and person.job == "idle":
+			return assign_person_job(int(person.id),job)
+	return "没有待命普通幸存者"
+
+func assign_person_job(person_id: int, job: String) -> String:
+	if not job in ["idle","farm","water"]: return "未知岗位"
+	reconcile_jobs()
+	var person={}
+	for resident in residents:
+		if int(resident.id)==person_id: person=resident;break
+	if person.is_empty() or person.role!="civilian" or person.training or person.has("care"): return "只能调度未在训练或护理的普通居民"
+	if job!="idle":
+		var capacity=0;var occupied=0
+		for b in buildings:
+			if b.id==job and float(b.get("hp",0))>0:capacity+=2
+		for resident in residents:
+			if resident.id!=person_id and resident.job==job:occupied+=1
+		if occupied>=capacity:return "请先在 B 建造相应生产设施，每处提供2个岗位"
+	_preserve_work(person)
+	person.job=job
+	return ""
+
+func dawn() -> void:
+	var efficiency = 0.5 if shortage > 0 else 1.0
+	for person in residents:
+		_preserve_work(person)
+		stock.food += int(floor(float(person.production.get("farm", 0.0)) * efficiency))
+		stock.water += int(floor(float(person.production.get("water", 0.0)) * efficiency))
+		person.production.clear()
+	var need = residents.size() + 1
+	var food_need = need - int(completed.get("meal_day",0) == day)
+	var lacking = stock.food < food_need or stock.water < need
+	stock.food = maxi(0, int(stock.food) - food_need)
+	stock.water = maxi(0, int(stock.water) - need)
+	shortage = shortage + 1 if lacking else 0
+	if shortage >= 2 and not residents.is_empty():
+		remove_resident(residents.back())
+	day += 1
+	phase = "day"
+	day_time = 240.0
+
+func snapshot() -> Dictionary:
+	var data = {}
+	for key in ["gold","day","phase","hp","core_hp","day_time","stock","bag","items","ammo","warehouse_ammo","weapons","levels","clips","current_weapon","residents","training","rewarded","completed","buildings","beds","shortage","total_kills","next_resident_id","world_save"]:
+		data[key] = get(key)
+	return data.duplicate(true)
+
+func restore(data: Dictionary) -> void:
+	for key in snapshot():
+		if data.has(key):
+			set(key, data[key])
+	# JSON represents every number as a float; identifiers feed integer arithmetic.
+	for key in ["gold","day","beds","shortage","total_kills","next_resident_id"]: set(key, int(get(key)))
+	for person in residents:
+		for key in ["id","post","clip"]: person[key] = int(person[key])
+		if not person.has("survivor_id"): person.survivor_id = "resident-%d" % person.id
+	for task in training:
+		task.id = int(task.id);task.price = int(task.price)
+
+func save_to(path: String = "user://emberhold_save.json") -> Error:
+	var file = FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	file.store_string(JSON.stringify(snapshot()))
+	file.close()
+	return DirAccess.rename_absolute(path + ".tmp", path)
+
+func load_from(path: String = "user://emberhold_save.json") -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var result = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not result is Dictionary or not _valid_snapshot(result):
+		return false
+	restore(result)
+	return true
+
+func _valid_snapshot(data: Dictionary) -> bool:
+	for key in snapshot():
+		if not data.has(key): return false
+		var kind = typeof(get(key));var actual = typeof(data[key])
+		if kind in [TYPE_INT, TYPE_FLOAT]:
+			if not actual in [TYPE_INT, TYPE_FLOAT]: return false
+		elif actual != kind: return false
+	if not data.phase in ["day", "night"] or data.day < 1: return false
+	for field in ["stock", "items", "ammo", "warehouse_ammo"]:
+		var required = get(field).keys()
+		if field=="stock": required=["food","water","wood","metal"]
+		if field=="items": required=["grenade","trap","foam","repairkit","medkit"]
+		for key in required:
+			if not data[field].has(key) or not typeof(data[field][key]) in [TYPE_INT, TYPE_FLOAT]: return false
+	for id in data.weapons:
+		if not Catalog.WEAPONS.has(id) or not data.levels.has(id) or not data.clips.has(id): return false
+	if data.current_weapon != "melee" and not data.current_weapon in data.weapons: return false
+	for person in data.residents:
+		if not person is Dictionary: return false
+		for key in ["id", "name", "role", "hp", "job", "training", "post", "clip"]:
+			if not person.has(key): return false
+		if not person.role in ["civilian", "rifleman", "gunner"]: return false
+	for task in data.training:
+		if not task is Dictionary: return false
+		for key in ["id", "role", "left", "price"]:
+			if not task.has(key): return false
+	var saved_world = data.world_save
+	if not saved_world.is_empty():
+		if not saved_world.get("player") is Array or saved_world.player.size() != 3: return false
+		for group in ["enemies", "walls", "buildings", "pois", "traps", "followers", "construction"]:
+			if not saved_world.get(group) is Array: return false
+	return true

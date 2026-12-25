@@ -1,0 +1,20 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+[   0% ] first_scan_filesystem | Started 项目初始化 (5 steps)
+[   0% ] first_scan_filesystem | 正在扫描文件结构……
+[  16% ] first_scan_filesystem | 正在加载全局类名……
+[  33% ] first_scan_filesystem | 正在校验 GDExtension……
+[  50% ] first_scan_filesystem | 正在创建自动加载脚本……
+[  66% ] first_scan_filesystem | 正在初始化插件……
+[  83% ] first_scan_filesystem | 正在启动文件扫描……
+[ DONE ] first_scan_filesystem
+
+ERROR: Cannot export project with preset "Windows Desktop" due to configuration errors:
+指定路径不存在导出模板：
+D:/project/末日求生/tools/godot/editor_data/export_templates/4.5.1.stable/windows_debug_x86_64.exe
+指定路径不存在导出模板：
+D:/project/末日求生/tools/godot/editor_data/export_templates/4.5.1.stable/windows_release_x86_64.exe
+
+   at: _fs_changed (editor/editor_node.cpp:1259)
+ERROR: Project export for preset "Windows Desktop" failed.
+   at: _fs_changed (editor/editor_node.cpp:1275)

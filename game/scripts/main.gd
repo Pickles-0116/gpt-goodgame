@@ -1,0 +1,1194 @@
+extends Node3D
+
+const State = preload("res://scripts/game_state.gd")
+const Catalog = preload("res://scripts/catalog.gd")
+const World = preload("res://scripts/world_builder.gd")
+const HUD = preload("res://scripts/hud_v2.gd")
+const Street = preload("res://scripts/street_director.gd")
+const Survival = preload("res://scripts/survival.gd")
+var street
+var survival
+var state = State.new()
+var world: Node3D
+var player: Node3D
+var camera: Camera3D
+var sun: DirectionalLight3D
+var environment: WorldEnvironment
+var ui
+var pois: Array = []
+var small_sites: Array = []
+var walls: Array = []
+var obstacles: Array = []
+var placed_buildings: Array = []
+var enemies: Array = []
+var followers: Array = []
+var defenders = {}
+var traps: Array = []
+var effects: Array = []
+var spawn_left = 0
+var night_total = 0
+var spawn_timer = 0.0
+var enemy_serial = 1
+var simulation_time = 0.0
+var attack_left = 0.0
+var reload_left = 0.0
+var stamina = 100.0
+var interaction_hint = ""
+var search_progress = 0.0
+var search_duration = 1.0
+var search_target = ""
+var aim = Vector3.ZERO
+var build_mode = ""
+var build_vertical = false
+var ghost: Node3D
+var ghost_valid = false
+var ended = false
+var guard_direction = 0
+var grenade_cooldown = 0.0
+var construction: Array = []
+var camera_distance = 33.0
+var sounds = {}
+var rng = RandomNumberGenerator.new()
+const LEGACY_SAVE = "user://emberhold_save.json"
+const CURRENT_SAVE = "user://emberhold_04.json"
+var save_path = CURRENT_SAVE
+var interact_was_down=false
+var search_active=false
+var repair_cooldown=0.0
+var dodge_cooldown=0.0
+var crouching=false
+var pointer_position=Vector2(720,450)
+const CAMERA_OFFSET=Vector3(24,30,28)
+const COLLISION_CELL=6.0
+var static_grid={}
+var structure_grid={}
+var indexed_obstacles=-1
+var indexed_structures=-1
+
+func _ready() -> void:
+	Engine.max_fps=120
+	rng.randomize()
+	_setup_input()
+	pointer_position=get_viewport().get_visible_rect().size*0.5
+	_make_lighting()
+	_make_world()
+	street=Street.new();street.game=self
+	survival=Survival.new();survival.game=self;survival.seed_waiting_people()
+	_make_sounds()
+	ui=HUD.new();ui.game=self;add_child(ui)
+	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
+	DisplayServer.window_set_title("余烬围城 · 街区搜刮 0.4.1")
+	if not "--smoke" in OS.get_cmdline_user_args():
+		ui.show_intro()
+
+func _make_lighting() -> void:
+	environment=WorldEnvironment.new();add_child(environment)
+	environment.environment=Environment.new()
+	environment.environment.background_mode=Environment.BG_COLOR
+	environment.environment.background_color=Color("65757e")
+	environment.environment.ambient_light_source=Environment.AMBIENT_SOURCE_COLOR
+	environment.environment.ambient_light_color=Color("b3c0c7")
+	environment.environment.ambient_light_energy=0.4
+	environment.environment.tonemap_mode=Environment.TONE_MAPPER_LINEAR
+	environment.environment.fog_enabled=true
+	environment.environment.fog_light_color=Color("6e7c84")
+	environment.environment.fog_density=0.001
+	sun=DirectionalLight3D.new();add_child(sun)
+	sun.rotation_degrees=Vector3(-52,-35,0)
+	sun.light_color=Color("e3e7e5");sun.light_energy=0.72;sun.shadow_enabled=true
+	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance=70
+	camera=Camera3D.new();add_child(camera)
+	camera.projection=Camera3D.PROJECTION_ORTHOGONAL;camera.size=camera_distance;camera.far=220;camera.current=true
+
+func _make_world() -> void:
+	world=Node3D.new();add_child(world)
+	var data=World.build(world)
+	pois=data.pois;small_sites=data.small_sites;walls=data.walls;obstacles=data.obstacles
+	_rebuild_collision_grid()
+	player=World.actor(world,Color("c49b58"),"player")
+	World.Actors.equip(player,state.current_weapon)
+	player.position=Vector3(0,0,6)
+	World.ring(player,Vector3(0,0.055,0),0.62,Color("f1d795"))
+	camera.position=player.position+CAMERA_OFFSET
+	camera.look_at(player.position)
+
+func _physics_process(delta: float) -> void:
+	if ui==null or ui.is_open or ended: return
+	if not build_mode.is_empty():
+		_update_aim();_update_ghost();_update_interaction(0.0)
+		return
+	simulation_time+=delta
+	attack_left=maxf(0,attack_left-delta)
+	grenade_cooldown=maxf(0,grenade_cooldown-delta)
+	repair_cooldown=maxf(0,repair_cooldown-delta)
+	dodge_cooldown=maxf(0,dodge_cooldown-delta)
+	if reload_left>0:
+		reload_left-=delta
+		if reload_left<=0: _finish_reload()
+	state.advance_training(delta)
+	_update_construction(delta)
+	_update_aim()
+	_move_player(delta)
+	survival.update(delta)
+	_update_followers(delta)
+	_update_residents(delta)
+	_update_interaction(delta)
+	_update_effects(delta)
+	if build_mode.is_empty():
+		if Input.is_action_pressed("primary_fire") and not ui.pointer_over_interface():
+			if search_active: _reset_search()
+			_fire_player()
+	else:
+		_update_ghost()
+	if state.phase=="day":
+		street.update(delta)
+		state.day_time=maxf(0,state.day_time-delta)
+		state.advance_work(delta)
+		if state.day_time<=0: begin_night()
+	else:
+		_update_night(delta)
+	_update_traps(delta)
+	if state.hp<=0 or state.core_hp<=0:
+		ended=true;ui.show_result(false)
+
+func _process(delta: float) -> void:
+	if is_instance_valid(camera) and is_instance_valid(player) and ui!=null and not ui.is_open:
+		var target=player.position+CAMERA_OFFSET
+		camera.position=camera.position.lerp(target,1.0-exp(-delta*16.0))
+		camera.look_at(camera.position-CAMERA_OFFSET)
+		camera.size=lerpf(camera.size,camera_distance,1.0-exp(-delta*12.0))
+	if ui!=null and not ui.is_open and not ended and not build_mode.is_empty():
+		_update_aim();_update_ghost();_update_interaction(0.0)
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion or event is InputEventMouseButton:
+		pointer_position=event.position
+
+func _unhandled_input(event: InputEvent) -> void:
+	if ended:
+		if not ui.is_open: ui.show_result(ui.result_won)
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode==KEY_P:
+			if ui.is_open and ui.mode=="shop": ui.close()
+			else: ui.show_shop()
+			return
+		if event.keycode==KEY_ESCAPE:
+			if not build_mode.is_empty(): _cancel_build()
+			elif ui.is_open: ui.close()
+			else: ui.show_pause()
+			return
+		if event.keycode==KEY_B:ui.show_build();return
+		if event.keycode==KEY_TAB:ui.show_residents();return
+		if event.keycode==KEY_F5:save_game();return
+		if event.keycode==KEY_F9:
+			if load_game():ui.close()
+			return
+		if ui.is_open: return
+		match event.keycode:
+			KEY_H: ui.show_help()
+			KEY_ENTER:
+				if state.phase=="day": ui.show_night_confirmation()
+			KEY_R:
+				if not build_mode.is_empty(): build_vertical=not build_vertical
+				else: _reload()
+			KEY_G: _throw_grenade()
+			KEY_Q: _heal()
+			KEY_M: ui.show_medical()
+			KEY_C:
+				crouching=not crouching
+				ui.toast("蹲行 · 帮派更难发现你" if crouching else "已站起")
+			KEY_V:
+				if int(state.items.get("flare",0))>0:
+					state.items.flare-=1
+					survival.deploy_flare(player.position+(aim-player.position).limit_length(15))
+				else: ui.toast("没有信号棒，可在医疗与后勤采购")
+			KEY_B: ui.show_build()
+			KEY_TAB: ui.show_residents()
+			KEY_1:
+				switch_weapon("pistol")
+			KEY_2:
+				switch_weapon("smg")
+			KEY_3: switch_weapon("melee")
+			KEY_4: switch_weapon("shotgun")
+			KEY_5: switch_weapon("rifle")
+			KEY_F5: save_game()
+			KEY_F9: load_game()
+			KEY_F:
+				start_build("trap")
+			KEY_SPACE:
+				if build_mode.is_empty(): _dodge()
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index==MOUSE_BUTTON_WHEEL_UP: camera_distance=clampf(camera_distance-3,26,63)
+		if event.button_index==MOUSE_BUTTON_WHEEL_DOWN: camera_distance=clampf(camera_distance+3,26,63)
+		if not build_mode.is_empty() and not ui.is_open:
+			if event.button_index==MOUSE_BUTTON_RIGHT: _cancel_build()
+			elif event.button_index==MOUSE_BUTTON_LEFT: _place_build()
+
+func switch_weapon(id: String) -> void:
+	if id!="melee" and not id in state.weapons:
+		ui.toast("尚未拥有这把枪，按 P 采购；3 随时装备应急撬棍")
+		return
+	state.current_weapon=id;reload_left=0
+	World.Actors.equip(player,id)
+	ui.toast("已装备："+("应急撬棍 · 消耗体力，近距离左键挥击" if id=="melee" else Catalog.WEAPONS[id].name))
+
+func _update_aim() -> void:
+	var mouse=pointer_position
+	var origin=camera.project_ray_origin(mouse)
+	var direction=camera.project_ray_normal(mouse)
+	var hit=Plane(Vector3.UP,0.0 if not build_mode.is_empty() else 1.05).intersects_ray(origin,direction)
+	if hit!=null: aim=Vector3(hit.x,0,hit.z)
+	var facing=aim-player.position;facing.y=0
+	if facing.length()>0.1: player.rotation.y=atan2(facing.x,facing.z)
+
+func _move_player(delta: float) -> void:
+	var axis=Input.get_vector("move_left","move_right","move_up","move_down")
+	var move=Vector3(axis.x,0,axis.y).normalized().rotated(Vector3.UP,camera.rotation.y)
+	var running=not crouching and Input.is_action_pressed("sprint") and stamina>0 and move.length()>0 and not Input.is_action_pressed("primary_fire")
+	var speed=8.0 if running else 5.6
+	if crouching: speed*=0.64
+	if running and survival.health.pain>0 and survival.health.suppressed_pain<=0: speed*=0.9
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): speed*=0.7
+	stamina=clampf(stamina+(-20.0 if running else 15.0)*delta,0,100)
+	var step=move*speed*delta
+	var next=player.position+Vector3(step.x,0,0)
+	if not _blocked(next,0.38): player.position=next
+	next=player.position+Vector3(0,0,step.z)
+	if not _blocked(next,0.38): player.position=next
+	player.position.x=clampf(player.position.x,-59,59);player.position.z=clampf(player.position.z,-55,55)
+	player.position.y=0.0
+	World.animate_actor(player,move.length()>0.05,delta)
+
+func _setup_input() -> void:
+	var keys={"move_left":[KEY_A,KEY_LEFT],"move_right":[KEY_D,KEY_RIGHT],"move_up":[KEY_W,KEY_UP],"move_down":[KEY_S,KEY_DOWN],"sprint":[KEY_SHIFT],"interact":[KEY_E]}
+	for action in keys:
+		if not InputMap.has_action(action):InputMap.add_action(action)
+		for key in keys[action]:
+			var event=InputEventKey.new();event.physical_keycode=key
+			if not InputMap.action_has_event(action,event):InputMap.action_add_event(action,event)
+	if not InputMap.has_action("primary_fire"):
+		InputMap.add_action("primary_fire");var event=InputEventMouseButton.new();event.button_index=MOUSE_BUTTON_LEFT;InputMap.action_add_event("primary_fire",event)
+
+func _in_rect(p: Vector3, center: Vector3, size: Vector2, padding: float = 0) -> bool:
+	return absf(p.x-center.x)<size.x*0.5+padding and absf(p.z-center.z)<size.y*0.5+padding
+
+func _wall_size(w: Dictionary) -> Vector2:
+	var size=Vector2(6.0 if w.get("initial",false) else 4.0,0.75) if w.id=="gate" else Vector2(1.88,0.75)
+	return Vector2(size.y,size.x) if w.get("vertical",false) else size
+
+func _structure_size(w: Dictionary) -> Vector2:
+	if w.id in ["wall","gate"]: return _wall_size(w)
+	var size=Catalog.BUILDINGS[w.id].size
+	return Vector2(size.y,size.x) if w.get("vertical",false) else size
+
+func _dodge() -> void:
+	if stamina<30 or dodge_cooldown>0: return
+	var direction=aim-player.position;direction.y=0
+	if direction.length()<0.01: return
+	direction=direction.normalized()
+	var moved=false
+	for i in range(27):
+		var next=player.position+direction*0.1
+		if absf(next.x)>59 or absf(next.z)>55 or _blocked(next,0.48): break
+		var enemy_blocked=false
+		for e in enemies:
+			if e.hp>0 and Vector2(next.x-e.pos.x,next.z-e.pos.z).length()<(1.18 if e.kind=="brute" else 0.98): enemy_blocked=true;break
+		if enemy_blocked: break
+		player.position=next;moved=true
+	if moved: stamina-=30;dodge_cooldown=0.45
+
+func _blocked(p: Vector3, radius: float, include_core: bool = true) -> bool:
+	_ensure_collision_grid()
+	for ob in static_grid.get(_collision_key(p),[]):
+		if not include_core and ob.pos.distance_to(Vector3(0,0,-1))<0.1: continue
+		if _in_rect(p,ob.pos,ob.size,radius): return true
+	for w in structure_grid.get(_collision_key(p),[]):
+		if w.hp>0 and not w.get("open",false) and _in_rect(p,w.pos,_structure_size(w),radius):return true
+	return false
+
+func _collision_key(at: Vector3) -> Vector2i:
+	return Vector2i(int(floor(at.x/COLLISION_CELL)),int(floor(at.z/COLLISION_CELL)))
+
+func _ensure_collision_grid() -> void:
+	if indexed_obstacles!=obstacles.size() or indexed_structures!=walls.size()+placed_buildings.size():_rebuild_collision_grid()
+
+func _grid_insert(grid: Dictionary, record: Dictionary, size: Vector2) -> void:
+	var extent=size*0.5+Vector2.ONE*1.25
+	var first=_collision_key(record.pos-Vector3(extent.x,0,extent.y))
+	var last=_collision_key(record.pos+Vector3(extent.x,0,extent.y))
+	for x in range(first.x,last.x+1):
+		for z in range(first.y,last.y+1):
+			var key=Vector2i(x,z)
+			if not grid.has(key):grid[key]=[]
+			grid[key].append(record)
+
+func _rebuild_collision_grid() -> void:
+	static_grid.clear();structure_grid.clear()
+	for ob in obstacles:_grid_insert(static_grid,ob,ob.size)
+	for w in walls+placed_buildings:
+		var size=_structure_size(w)
+		var extent=maxf(size.x,size.y)
+		_grid_insert(structure_grid,w,Vector2.ONE*extent)
+	indexed_obstacles=obstacles.size();indexed_structures=walls.size()+placed_buildings.size()
+
+func _update_interaction(delta: float) -> void:
+	interaction_hint=""
+	if not build_mode.is_empty():
+		interaction_hint="左键放置 %s  ·  R 旋转  ·  右键取消%s" % [Catalog.RES_NAMES.get(build_mode,build_mode) if build_mode in ["trap","foam"] else Catalog.BUILDINGS[build_mode].name,"" if ghost_valid else "  ·  当前位置不可建造"]
+		return
+	var holding=Input.is_action_pressed("interact")
+	var pressed=holding and not interact_was_down
+	interact_was_down=holding
+	var site = _near_search_site() if state.phase=="day" else {}
+	if search_active:
+		if not site.is_empty() and site.id==search_target:
+			_update_site_search(site,pressed,delta)
+			return
+		_reset_search()
+	if survival.interact(player.position,pressed): return
+	if state.phase=="day":
+		for drop in street.drops:
+			if player.position.distance_to(drop.pos)<2.6:
+				interaction_hint="[E] 搜刮帮派战利品 · 弹药 / 物资"
+				if pressed:street.collect(drop)
+				return
+		for trap in traps:
+			if player.position.distance_to(trap.pos)<2.2:
+				interaction_hint="[E] 收回未触发的"+str(Catalog.RES_NAMES[trap.kind]) if not trap.active else "缠绕区域正在生效"
+				if pressed: _recover_trap(trap)
+				return
+	if player.position.distance_to(Vector3(0,0,3))<3.6:
+		interaction_hint="[E] 存放物资 / 接收幸存者    [Tab] 分配岗位    [B] 扩床位"
+		if pressed:
+			if not state.bag.is_empty(): state.deposit();ui.toast("物资已存入仓库")
+			for f in followers.duplicate():
+				if f.node.position.distance_to(Vector3(0,0,3))>7.0:
+					ui.toast("等待护送者到达核心，再按 E 接收")
+					continue
+				if state.add_resident(f.person_name,f.get("survivor_id",""))>=0:
+					state.residents.back().hp=float(f.get("hp",80.0))
+					f.node.queue_free();followers.erase(f);ui.toast("幸存者已入籍 · Tab 安排工作 / P 训练协防 · B 建帐篷扩床位")
+				else:ui.toast("床位已满，按 B → 居住与生产 建帐篷或住所")
+		return
+	if not site.is_empty():
+		_update_site_search(site,pressed,delta)
+		return
+	var nearest=_nearest_wall(3.0)
+	if not nearest.is_empty():
+		if nearest.id=="gate":
+			interaction_hint="[E] %s%s门" % ["关闭" if nearest.open else "打开","北" if nearest.pos.z<0 else "南"]
+			if pressed:
+				nearest.open=not nearest.open;nearest.node.position.y=-1.5 if nearest.open else 0
+		else:
+			interaction_hint="墙体 %d / %d    按住 [E] 修复  ·  [P] 强化与安装自动火力" % [int(nearest.hp),int(nearest.max_hp)]
+			if holding and nearest.hp<nearest.max_hp and repair_cooldown<=0:
+				if state.gold>=10 and state.stock.wood>=1:
+					state.gold-=10;state.stock.wood-=1;nearest.hp=minf(nearest.max_hp,nearest.hp+75);repair_cooldown=0.65
+				else: ui.toast("维修需要10金币和1木材");repair_cooldown=1.0
+
+func _near_search_site() -> Dictionary:
+	var closest = INF
+	var found: Dictionary = {}
+	for site in pois+small_sites:
+		var distance=player.position.distance_to(site.pos)
+		if distance>(2.0 if site.get("small",false) else 3.8):continue
+		var available=not site.loot.is_empty() or int(site.people)>0
+		if available and search_active and site.id==search_target:return site
+		# Nearby live containers take precedence over an already exhausted landmark.
+		var priority=distance if available else distance+10.0
+		if priority<closest:
+			closest=priority
+			found=site
+	return found
+
+func _reset_search() -> void:
+	search_active=false
+	search_progress=0.0
+	search_target=""
+
+func _update_site_search(site: Dictionary, pressed: bool, delta: float) -> void:
+	var small=bool(site.get("small",false))
+	var tier="零散补给" if small else "大型物资点"
+	var name=str(site.label)
+	if site.loot.is_empty() and int(site.people)==0:
+		interaction_hint="%s · 已搜空" % name
+		_reset_search()
+		return
+	if pressed and search_active:
+		_reset_search()
+		interaction_hint="[E] %s · %s" % [name,tier]
+		return
+	if pressed:
+		search_active=true
+		search_target=site.id
+		search_duration=float(site.search_time)
+		_sound("rummage")
+	if not search_active:
+		interaction_hint="[E] %s%s · %s" % ["继续搜查 " if site.get("opened",false) else "搜索 ",name,tier]
+		return
+	search_progress+=delta
+	var offset: Vector3=site.pos-player.position
+	if offset.length_squared()>0.05: player.rotation.y=atan2(offset.x,offset.z)
+	interaction_hint="%s%s · %.1f秒  [E 取消]" % ["翻找" if small else "搜查",name,maxf(0,search_duration-search_progress)]
+	if search_progress>=search_duration:
+		_search_poi(site)
+		_reset_search()
+		interaction_hint="%s · %s" % [name,"已搜空" if site.loot.is_empty() and int(site.people)==0 else "仍有物资或幸存者"]
+
+func _search_poi(p: Dictionary) -> void:
+	p["opened"]=true
+	var summary: Array[String]=[]
+	for key in p.loot.keys():
+		var taken=0
+		while int(p.loot[key])>0:
+			if not state.loot(key,1): break
+			p.loot[key]-=1;taken+=1
+		if taken>0: summary.append("%s+%d" % [Catalog.RES_NAMES.get(key,key),taken])
+		if int(p.loot[key])<=0: p.loot.erase(key)
+	while p.people>0 and followers.size()<2 and state.residents.size()+followers.size()<mini(state.beds,20):
+		if p.get("survivors",[]).is_empty(): survival.add_survivor(p)
+		var person: Dictionary=p.survivors.pop_front()
+		p.people-=1
+		var npc=World.actor(world,Color("aaa789"));npc.position=p.pos+Vector3(1,0,0)
+		followers.append({"node":npc,"person_name":person.name,"survivor_id":person.id})
+		summary.append("1名幸存者跟随")
+	_refresh_poi(p)
+	if summary.is_empty():
+		ui.toast("背包或床位不足，回据点存放物资 / 建造住房")
+	else:
+		ui.toast("%s · %s%s" % [p.label,"  ".join(summary)," · 还有物资" if not p.loot.is_empty() else ""])
+		_sound("found")
+
+func _refresh_poi(p: Dictionary) -> void:
+	if p.get("small",false):
+		p.signal_ring.visible=not p.loot.is_empty()
+		if is_instance_valid(p.container):
+			p.container.scale.y=0.62 if p.get("opened",false) else 1.0
+		return
+	p.marker.visible=not p.loot.is_empty() or p.people>0
+	var actors=[]
+	for child in p.marker.get_children():
+		if child is Node3D and child.get_meta("is_actor",false): actors.append(child)
+	while actors.size()<int(p.people):
+		var npc=World.actor(p.marker,Color("a9a283"));npc.position=Vector3(1.7+actors.size()*0.8,0,0);actors.append(npc)
+	for i in range(actors.size()): actors[i].visible=i<int(p.people)
+	for child in p.marker.get_children():
+		if child is MeshInstance3D: child.visible=not p.loot.is_empty()
+
+func _update_followers(delta: float) -> void:
+	for f in followers.duplicate():
+		var i=followers.find(f)
+		var npc=f.node
+		var target=player.position+Vector3(-1.0-i*0.8,0,1.4)
+		var direction=target-npc.position;direction.y=0
+		if direction.length()>1.1:
+			npc.position+=direction.normalized()*minf(direction.length(),4.3*delta)
+			npc.rotation.y=atan2(direction.x,direction.z)
+		World.animate_actor(npc,direction.length()>1.1,delta)
+		if state.phase=="night":
+			for enemy in enemies:
+				if enemy.pos.distance_to(npc.position)<1.1 and enemy.cooldown<=0:
+					f["hp"]=float(f.get("hp",80))-float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=1.0
+		if float(f.get("hp",80))<=0:
+			state.completed["gone/"+str(f.get("survivor_id",""))]=true
+			f.node.queue_free();followers.erase(f);ui.toast("一位护送中的幸存者遇难")
+
+func report(error: String, success: String) -> void:
+	ui.toast(success if error.is_empty() else error)
+
+func buy(id: String, warehouse: bool = false) -> void:
+	var result=state.buy(id,warehouse)
+	report(result,"采购完成"+("，已送入仓库" if warehouse else ""))
+	if result.is_empty() and Catalog.WEAPONS.has(id):reload_left=0
+	if result.is_empty():World.Actors.equip(player,state.current_weapon)
+	if result.is_empty() and state.current_weapon!="melee" and not warehouse and int(state.clips[state.current_weapon])==0:
+		var ammo_type=Catalog.WEAPONS[state.current_weapon].ammo
+		if int(state.ammo[ammo_type])>0:_reload()
+
+func begin_night() -> void:
+	if state.phase!="day" or ended: return
+	if ui!=null and ui.is_open: ui.close()
+	_cancel_build()
+	_reset_search()
+	state.phase="night"
+	street.clear_raiders()
+	night_total=12 if state.day==1 else 24 if state.day==2 else mini(36+(state.day-3)*6,72)
+	spawn_left=night_total;spawn_timer=2.5
+	_apply_phase_lighting()
+	ui.toast("第%d夜 · %d个目标 · %s" % [state.day,night_total,night_forecast()])
+	_sound("alarm")
+
+func _update_night(delta: float) -> void:
+	spawn_timer-=delta
+	if spawn_left>0 and spawn_timer<=0 and enemies.size()<80:
+		_spawn_enemy();spawn_left-=1
+		var group_size=4 if state.day==1 else 8 if state.day==2 else 12
+		spawn_timer=3.0 if state.day==1 else 2.0
+		if spawn_left>0 and (night_total-spawn_left)%group_size==0:
+			spawn_timer=14.0
+			ui.toast("下一批尸潮约14秒后抵达 · 及时换弹、补给与修复")
+	for enemy in enemies.duplicate():
+		if enemy.hp<=0: continue
+		_update_enemy(enemy,delta)
+	if spawn_left==0 and enemies.is_empty(): _dawn()
+
+func _spawn_enemy(kind_override: String = "", position_override = null) -> Dictionary:
+	var kind=kind_override
+	if kind.is_empty():
+		kind="walker"
+		if state.day>=2 and (spawn_left==night_total or rng.randf()<0.18): kind="runner"
+		if state.day>=3 and spawn_left==20: kind="brute"
+	var d=Catalog.ENEMIES[kind]
+	var side=0 if state.day==1 else rng.randi_range(0,2 if state.day==2 else 3)
+	var pos=Vector3(rng.randf_range(-10,10),0,-28)
+	if side==1: pos=Vector3(27,0,rng.randf_range(-7,7))
+	if side==2: pos=Vector3(-27,0,rng.randf_range(-7,7))
+	if side==3: pos=Vector3(rng.randf_range(-10,10),0,29)
+	if position_override!=null: pos=position_override
+	pos=_valid_enemy_position(pos,0.75 if kind=="brute" else 0.45)
+	var node=World.actor(world,Color(d.color),"brute" if kind=="brute" else "zombie")
+	node.position=pos
+	var e={"id":enemy_serial,"kind":kind,"hp":float(d.hp),"max_hp":float(d.hp),"pos":pos,"node":node,"cooldown":0.0}
+	enemy_serial+=1;enemies.append(e)
+	return e
+
+func night_forecast() -> String:
+	if state.day==1:return "北侧 · 3批小规模来袭"
+	if state.day==2:return "北 / 东 / 西侧 · 有跑者"
+	return "四向警戒 · 跑者 / 破墙者"
+
+func _valid_enemy_position(preferred: Vector3, radius: float) -> Vector3:
+	if not _blocked(preferred,radius): return preferred
+	for ring in range(1,81):
+		for i in range(24):
+			var candidate=preferred+Vector3(cos(i*TAU/24),0,sin(i*TAU/24))*float(ring)*0.75
+			if absf(candidate.x)<59 and absf(candidate.z)<55 and not _blocked(candidate,radius): return candidate
+	return Vector3(0,0,-18)
+
+func _recover_enemy(e: Dictionary) -> void:
+	var at=e.pos
+	# Recover on the same side of the perimeter so an intact defense is never skipped.
+	if absf(at.x)>12.5 or absf(at.z)>12.5:
+		if absf(at.z)>=absf(at.x): at=Vector3(clampf(at.x,-10,10),0,-17 if at.z<0 else 17)
+		else: at=Vector3(-17 if at.x<0 else 17,0,clampf(at.z,-10,10))
+	e.pos=_valid_enemy_position(at,0.75 if e.kind=="brute" else 0.45)
+	e["progress_origin"]=e.pos;e["stuck_time"]=0.0
+
+func _update_enemy(e: Dictionary, delta: float) -> void:
+	var previous_position:Vector3=e.pos
+	var d=Catalog.ENEMIES[e.kind]
+	if _blocked_static(e.pos,0.75 if e.kind=="brute" else 0.45): _recover_enemy(e)
+	e.cooldown=maxf(0,e.cooldown-delta)
+	var target=Vector3(0,0,0)
+	if e.pos.distance_to(player.position)<4.0: target=player.position
+	var direction=target-e.pos;direction.y=0
+	var attacking=false
+	if e.pos.distance_to(player.position)<1.1:
+		attacking=true
+		if e.cooldown<=0: survival.hurt(float(d.damage),e.kind);e.cooldown=1.0
+	elif e.pos.length()<3.4:
+		attacking=true
+		if e.cooldown<=0: state.core_hp-=float(d.wall_damage);e.cooldown=1.0;ui.toast("警报：核心正在受到攻击！")
+	else:
+		var speed=float(d.speed)
+		for trap in traps:
+			if trap.kind=="foam" and trap.active and e.pos.distance_to(trap.pos)<3:
+				speed*=0.5
+				break
+		var step=direction.normalized()*speed*delta
+		var next=e.pos+step
+		var blocked_wall={}
+		var blocker_distance=INF
+		_ensure_collision_grid()
+		for w in structure_grid.get(_collision_key(next),[]):
+			if w.hp<=0 or w.get("open",false): continue
+			var size=_structure_size(w)
+			if _in_rect(next,w.pos,size,0.5 if e.kind!="brute" else 0.75):
+				var distance=next.distance_squared_to(w.pos)
+				if distance<blocker_distance:
+					blocked_wall=w
+					blocker_distance=distance
+		if not blocked_wall.is_empty():
+			attacking=true
+			if e.cooldown<=0:
+				var resistance=0.75 if e.kind=="brute" and blocked_wall.get("plated",false) else 1.0
+				blocked_wall.hp-=float(d.wall_damage)*resistance;e.cooldown=1.0
+				blocked_wall.node.scale.y=maxf(0.75,float(blocked_wall.hp)/float(blocked_wall.max_hp)*0.25+0.75)
+				if blocked_wall.hp<=0: _destroy_structure(blocked_wall)
+		elif _blocked_static(next,0.45):
+			var sidestep=Vector3(-direction.z,0,direction.x).normalized()*speed*delta
+			if not _blocked_static(e.pos+sidestep,0.45): e.pos+=sidestep
+			elif not _blocked_static(e.pos-sidestep,0.45): e.pos-=sidestep
+		else: e.pos=next
+	if attacking:
+		e["stuck_time"]=0.0;e["progress_origin"]=e.pos
+	else:
+		e["stuck_time"]=float(e.get("stuck_time",0.0))+delta
+		if not e.has("progress_origin"): e["progress_origin"]=e.pos
+		if e.stuck_time>=4.0:
+			if e.progress_origin.distance_to(target)-e.pos.distance_to(target)<0.5: _recover_enemy(e)
+			e["stuck_time"]=0.0;e["progress_origin"]=e.pos
+	e.node.position=e.pos+Vector3(0,absf(sin(simulation_time*8+e.id))*0.045,0)
+	e.node.rotation.y=atan2(direction.x,direction.z)
+	World.animate_actor(e.node,e.pos.distance_to(previous_position)>0.005,delta)
+
+func _blocked_static(p: Vector3, radius: float) -> bool:
+	_ensure_collision_grid()
+	for ob in static_grid.get(_collision_key(p),[]):
+		if ob.pos.distance_to(Vector3(0,0,-1))<0.1: continue
+		if _in_rect(p,ob.pos,ob.size,radius): return true
+	return false
+
+func _destroy_structure(w: Dictionary) -> void:
+	w.hp=0;w.node.hide()
+	if w.get("turret",false) and is_instance_valid(w.get("turret_node")): w.turret_node.hide()
+	if w.id=="house": state.beds=maxi(2,state.beds-4)
+	if w.id=="tent": state.beds=maxi(2,state.beds-2)
+	for b in state.buildings:
+		if b.get("uid",-1)==w.get("uid",-2): b.hp=0
+	state.reconcile_jobs()
+	ui.toast("%s被摧毁，注意防线缺口！" % Catalog.BUILDINGS[w.id].name)
+
+func _dawn() -> void:
+	var bonus=state.day==1 and not state.completed.get("first_night_bonus",false)
+	if bonus:state.gold+=180;state.completed.first_night_bonus=true
+	state.dawn()
+	_apply_phase_lighting()
+	survival.prepare_day()
+	street.prepare_day()
+	save_game()
+	ui.toast(("首夜奖金 +180金币 · " if bonus else "黎明到来 · ")+survival.supply_note)
+	_sound("dawn")
+	if state.day==4 and state.residents.size()>=4:ui.toast("聚落建立：已守过三夜 · 可继续探索、扩建并挑战后续尸潮")
+
+func _apply_phase_lighting() -> void:
+	var night=state.phase=="night"
+	sun.light_energy=0.28 if night else 0.72;sun.light_color=Color("95b9c9" if night else "e3e7e5")
+	environment.environment.ambient_light_color=Color("a2bfc1" if night else "b3c0c7")
+	environment.environment.ambient_light_energy=0.42 if night else 0.4
+	environment.environment.background_color=Color("172e37" if night else "65757e")
+	environment.environment.fog_light_color=Color("314c50" if night else "6e7c84")
+
+func _reload() -> void:
+	if state.current_weapon=="melee" or reload_left>0: return
+	var w=Catalog.WEAPONS[state.current_weapon]
+	if state.clips[state.current_weapon]>=_mag_size(): return
+	if state.ammo[w.ammo]<=0: ui.toast("没有备用弹药 · 3 切撬棍 / P 采购 / 白天搜索弹药");return
+	reload_left=float(w.reload)
+
+func _mag_size() -> int:
+	var w=Catalog.WEAPONS[state.current_weapon]
+	return int(ceil(float(w.mag)*(1.25 if int(state.levels[state.current_weapon])>=3 else 1.0)))
+
+func _finish_reload() -> void:
+	if state.current_weapon=="melee": return
+	var w=Catalog.WEAPONS[state.current_weapon]
+	var amount=mini(_mag_size()-int(state.clips[state.current_weapon]),int(state.ammo[w.ammo]))
+	state.clips[state.current_weapon]+=amount;state.ammo[w.ammo]-=amount
+
+func _fire_player() -> void:
+	if not survival.treatment.is_empty(): return
+	if attack_left>0 or reload_left>0: return
+	var direction=aim-player.position;direction.y=0;direction=direction.normalized()
+	if state.current_weapon=="melee":
+		if stamina<15:return
+		stamina-=15
+		attack_left=0.65
+		for e in combat_targets():
+			if e.pos.distance_to(player.position)<2.2 and direction.dot((e.pos-player.position).normalized())>0:
+				var clear=true
+				for ob in _shot_cover():
+					if _segment_rect(player.position,e.pos,ob.pos,ob.size):clear=false;break
+				if clear:_damage_enemy(e,30.0)
+		_flash(player.position+direction+Vector3(0,1,0),Color("d4e4ad"),0.18)
+		return
+	var id=state.current_weapon
+	var w=Catalog.WEAPONS[id]
+	if int(state.clips[id])<=0: _reload();return
+	state.clips[id]-=1;attack_left=float(w.rate)
+	if state.phase=="day":street.hear_shot(player.position)
+	var pellets=8 if id=="shotgun" else 1
+	for i in range(pellets):
+		var spread=float(w.spread)*(0.5 if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) else 1.0)
+		if survival.health.pain>0 and survival.health.suppressed_pain<=0: spread*=1.15
+		var shot=direction.rotated(Vector3.UP,rng.randf_range(-spread,spread))
+		_hitscan(player.position+Vector3(0,1.1,0),shot,float(w.range),Catalog.weapon_damage(id,int(state.levels[id])),Color("e8cc8d"))
+	_sound("shot")
+
+func _hitscan(origin: Vector3, direction: Vector3, distance: float, damage: float, color: Color) -> void:
+	var hit_enemy={}
+	var hit_distance=distance
+	for ob in _shot_cover():
+		var entry=_segment_rect_entry(origin,origin+direction*distance,ob.pos,ob.size)
+		if entry>=0: hit_distance=minf(hit_distance,entry*distance)
+	for enemy in combat_targets():
+		if enemy.hp<=0: continue
+		var offset=enemy.pos-Vector3(origin.x,0,origin.z)
+		var along=offset.dot(direction)
+		var radius=0.7 if enemy.kind=="brute" else 0.5
+		if along>0 and along<hit_distance and (offset-direction*along).length()<radius:
+			hit_enemy=enemy;hit_distance=along
+	var end=origin+direction*hit_distance
+	_tracer(origin,end,color)
+	if not hit_enemy.is_empty(): _damage_enemy(hit_enemy,damage)
+
+func _segment_rect(from: Vector3, to: Vector3, at: Vector3, rect_size: Vector2) -> bool:
+	return _segment_rect_entry(from,to,at,rect_size)>=0
+
+func _segment_rect_entry(from: Vector3, to: Vector3, at: Vector3, rect_size: Vector2) -> float:
+	var a=Vector2(from.x,from.z)-Vector2(at.x,at.z)
+	var step=Vector2(to.x-from.x,to.z-from.z);var half=rect_size*0.5
+	var enter=0.0;var leave=1.0
+	for axis in range(2):
+		if absf(step[axis])<0.00001:
+			if absf(a[axis])>half[axis]: return -1.0
+		else:
+			var low=(-half[axis]-a[axis])/step[axis];var high=(half[axis]-a[axis])/step[axis]
+			enter=maxf(enter,minf(low,high));leave=minf(leave,maxf(low,high))
+			if enter>leave: return -1.0
+	return enter
+
+func _shot_cover() -> Array:
+	var cover=obstacles.duplicate()
+	for b in placed_buildings:
+		if b.hp>0 and b.id!="farm": cover.append({"pos":b.pos,"size":_structure_size(b)})
+	return cover
+
+func _damage_enemy(e: Dictionary, damage: float) -> void:
+	if e.kind=="raider":street.damage(e,damage);return
+	if e.hp<=0: return
+	e.hp-=damage
+	_hurt_flash(e.node)
+	if e.hp<=0:
+		if not int(e.id) in state.rewarded: survival.enemy_drop(e)
+		state.reward_kill(int(e.id),int(Catalog.ENEMIES[e.kind].reward))
+		_flash(e.pos+Vector3(0,0.4,0),Color("bca77b"),0.28)
+		e.node.queue_free();enemies.erase(e)
+
+func combat_targets() -> Array:
+	return enemies.duplicate()+street.raiders.duplicate()
+
+func _throw_grenade() -> void:
+	if state.items.grenade<=0: ui.toast("没有手雷，白天去警务点探索获取");return
+	if grenade_cooldown>0: return
+	state.items.grenade-=1;grenade_cooldown=1.0
+	var target=aim
+	var delta=target-player.position
+	if delta.length()>18: target=player.position+delta.normalized()*18
+	var node=World.cylinder(world,player.position+Vector3(0,1,0),0.15,0.28,Color("c6b572"))
+	effects.append({"node":node,"type":"grenade","left":1.5,"duration":1.5,"start":player.position+Vector3(0,1,0),"target":target})
+
+func _explode(at: Vector3, radius: float, center_damage: float, edge_damage: float) -> void:
+	for e in combat_targets():
+		var distance=e.pos.distance_to(at)
+		if distance<=radius:
+			var occluded=false
+			for ob in _shot_cover():
+				if _segment_rect(at,e.pos,ob.pos,ob.size): occluded=true;break
+			if not occluded: _damage_enemy(e,lerpf(center_damage,edge_damage,distance/radius))
+	var node=World.cylinder(world,at+Vector3(0,0.3,0),radius,0.5,Color("e6a759"))
+	var mat=node.material_override;mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.albedo_color.a=0.65;mat.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
+	effects.append({"node":node,"type":"blast","left":0.45,"duration":0.45})
+	_sound("boom")
+
+func _heal() -> void:
+	if survival.health.bleed==2 and int(state.items.get("hemostat",0))>0:
+		survival.start_treatment("hemostat")
+	elif survival.health.bleed==1 and int(state.items.get("bandage",0))>0:
+		survival.start_treatment("bandage")
+	else:
+		survival.start_treatment("medkit")
+
+func _update_residents(delta: float) -> void:
+	var alive_ids=[]
+	for person in state.residents:
+		alive_ids.append(person.id)
+		if not defenders.has(person.id):
+			var actor=World.actor(world,Color("78aa9b") if person.role!="civilian" else Color("a89d7a"),"guard" if person.role!="civilian" else "human")
+			defenders[person.id]={"node":actor,"cooldown":0.0,"role":person.role}
+		var actor_data=defenders[person.id]
+		if actor_data.role!=person.role:
+			actor_data.node.queue_free();actor_data.node=World.actor(world,Color("78aa9b"),"guard");actor_data.role=person.role
+		if person.role=="civilian" or person.has("care"):
+			var target=Vector3(-3.5+float(person.id%4)*1.3,0,5.5)
+			var medical_post=survival.patient_post(person)
+			if medical_post!=null:
+				target=medical_post
+			elif person.job in ["farm","water"] and state.phase=="day":
+				var work_sites=[]
+				for site in placed_buildings:
+					if site.id==person.job and site.hp>0:work_sites.append(site)
+				if not work_sites.is_empty():target=work_sites[int(person.id/2)%work_sites.size()].pos+Vector3(-0.9 if person.id%2 else 0.9,0,1.8)
+			if not actor_data.get("positioned",false):actor_data.node.position=Vector3(-3.5,0,5.5);actor_data["positioned"]=true
+			var old_position:Vector3=actor_data.node.position
+			var destination=target
+			if _segment_rect(old_position,target,Vector3(0,0,-1),Vector2(7,5.5)):
+				destination=Vector3(5 if target.x>=0 else -5,0,old_position.z)
+				if absf(old_position.x-destination.x)<0.2:destination=Vector3(destination.x,0,target.z)
+			actor_data.node.position=old_position.move_toward(destination,2.4*delta)
+			var movement:Vector3=actor_data.node.position-old_position
+			if movement.length()>0.01:actor_data.node.rotation.y=atan2(movement.x,movement.z)
+			World.animate_actor(actor_data.node,movement.length()>0.01,delta)
+			survival.advance_patient(person,actor_data.node.position,medical_post,delta)
+			for enemy in enemies:
+				if enemy.pos.distance_to(actor_data.node.position)<1.1 and enemy.cooldown<=0:
+					person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=1.0
+			continue
+		World.animate_actor(actor_data.node,false,delta)
+		var positions=[Vector3(-5,0,-10.5),Vector3(5,0,-10.5),Vector3(10.5,0,-5),Vector3(-10.5,0,-5),Vector3(-9,0,7),Vector3(9,0,7),Vector3(-4,0,10.5),Vector3(4,0,10.5)]
+		var at=positions[int(person.post)%positions.size()].rotated(Vector3.UP,float(guard_direction)*PI/2)
+		actor_data.node.position=at
+		actor_data.cooldown=maxf(0,actor_data.cooldown-delta)
+		if state.phase!="night" or person.training: continue
+		var ammo_type="rifle" if person.role=="rifleman" else "9mm"
+		var mag=15 if person.role=="rifleman" else 60
+		if int(person.clip)<=0 and actor_data.cooldown<=0:
+			var amount=mini(mag,int(state.warehouse_ammo[ammo_type]))
+			state.warehouse_ammo[ammo_type]-=amount;person.clip=amount
+			if amount>0: actor_data.cooldown=2.5
+		var target=_defense_target(at,18.0,at.normalized())
+		if not target.is_empty():
+			var direction=(target.pos-at).normalized();actor_data.node.rotation.y=atan2(direction.x,direction.z)
+			if actor_data.cooldown<=0 and int(person.clip)>0:
+				person.clip-=1;actor_data.cooldown=1.0 if person.role=="rifleman" else 0.16
+				_hitscan(at+Vector3(0,1.1,0),direction,18,30 if person.role=="rifleman" else 12,Color("9bdac5"))
+		for enemy in enemies:
+			if enemy.pos.distance_to(at)<1.1 and enemy.cooldown<=0:
+				person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=1.0
+	for person in state.residents.duplicate():
+		if person.hp<=0:
+			state.remove_resident(person);alive_ids.erase(person.id);ui.toast("一位居民在守城中牺牲")
+	for id in defenders.keys():
+		if not id in alive_ids:
+			defenders[id].node.queue_free();defenders.erase(id)
+	for w in walls:
+		if not w.get("turret",false) or w.hp<=0: continue
+		w["gun_cooldown"]=maxf(0,float(w.get("gun_cooldown",0))-delta)
+		if state.phase!="night": continue
+		var clip=int(w.get("gun_clip",0))
+		if clip<=0 and w.gun_cooldown<=0:
+			var amount=mini(60,int(state.warehouse_ammo["9mm"]))
+			state.warehouse_ammo["9mm"]-=amount;w["gun_clip"]=amount
+			if amount>0: w.gun_cooldown=3.0
+		var target=_defense_target(w.pos,18,w.pos.normalized())
+		if not target.is_empty():
+			var direction=(target.pos-w.pos).normalized();w.turret_node.rotation.y=atan2(direction.x,direction.z)
+			if w.gun_cooldown<=0 and int(w.get("gun_clip",0))>0:
+				w.gun_clip-=1;w.gun_cooldown=0.2
+				_hitscan(w.pos+Vector3(0,2.1,0),direction,18,12,Color("f1c97e"))
+
+func _defense_target(at: Vector3, distance: float, forward: Vector3) -> Dictionary:
+	var chosen={};var best=distance
+	for enemy in enemies:
+		var direction=enemy.pos-at;direction.y=0
+		if direction.length()>best or direction.normalized().dot(forward)<0.2: continue
+		var blocked=false
+		for ob in _shot_cover():
+			if _segment_rect(at,enemy.pos,ob.pos,ob.size): blocked=true;break
+		if not blocked: chosen=enemy;best=direction.length()
+	return chosen
+
+func rotate_guard_posts() -> void:
+	guard_direction=(guard_direction+1)%4
+	ui.toast("主防方向已调整："+["北侧","东侧","南侧","西侧"][guard_direction])
+
+func _nearest_wall(distance: float = 5.0) -> Dictionary:
+	var best={};var closest=distance
+	for w in walls:
+		if w.hp<=0: continue
+		var d=w.pos.distance_to(player.position)
+		if d<closest: closest=d;best=w
+	return best
+
+func start_build(id: String) -> void:
+	if state.phase!="day": ui.toast("新设施与陷阱只能在白天部署");return
+	if id in ["trap","foam"] and int(state.items.get(id,0))<=0: ui.toast("库存没有该陷阱，探索或在工作台制作");return
+	_cancel_build();build_mode=id
+	_reset_search()
+	ghost=World.structure(world,"wall" if id in ["trap","foam"] else id,Vector3.ZERO)
+	for child in ghost.get_children():
+		if child is MeshInstance3D:
+			var mat=child.material_override.duplicate();mat.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;mat.albedo_color=Color(0.5,0.9,0.7,0.45);child.material_override=mat;child.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_update_ghost()
+
+func build_north_gate() -> void:
+	if state.phase!="day":ui.toast("请在白天修建北门");return
+	var at=Vector3(-1,0,-12);var replaced=[]
+	for w in walls:
+		if w.hp<=0:continue
+		if w.id=="gate" and w.pos.distance_to(at)<3:ui.toast("北门已经建好，靠近按 E 开关");return
+		if _in_rect(w.pos,at,Vector2(3.9,1)):
+			if w.id!="wall" or w.get("turret",false) or w.get("constructing",false):ui.toast("请先保留北门位置，带设备的墙段不能直接改门");return
+			replaced.append(w)
+	if _in_rect(player.position,at,Vector2(4,0.75),0.5):ui.toast("请离开北门缺口后再修建");return
+	var price=maxi(0,80-40*replaced.size());var wood=maxi(0,10-5*replaced.size())
+	if state.gold<price or state.stock.wood<wood:ui.toast("修北门需要 %d金币和%d已入库木材；原缺口木墙可折抵" % [price,wood]);return
+	state.gold-=price;state.stock.wood-=wood
+	for w in replaced:w.node.queue_free();walls.erase(w)
+	var node=World.structure(world,"gate",at)
+	walls.append({"id":"gate","pos":at,"hp":400.0,"max_hp":400.0,"node":node,"initial":false,"open":false,"vertical":false,"turret":false,"level":1})
+	_rebuild_collision_grid()
+	ui.toast("北门已修好 · 靠近按 E 开关 · 原有两段木墙已折抵造价")
+
+func _update_ghost() -> void:
+	if not is_instance_valid(ghost): return
+	ghost.position=Vector3(roundf(aim.x/2)*2,0,roundf(aim.z/2)*2)
+	if build_mode=="gate" and not build_vertical and absf(aim.z+12)<2 and absf(aim.x+1)<3:ghost.position=Vector3(-1,0,-12)
+	ghost.rotation.y=PI/2 if build_vertical else 0
+	ghost_valid=absf(ghost.position.x)<=17 and absf(ghost.position.z)<=17
+	var size=Vector2(1.3,1.3) if build_mode in ["trap","foam"] else _structure_size({"id":build_mode,"vertical":build_vertical})
+	for w in walls+placed_buildings:
+		if w.hp<=0: continue
+		var other_size=_structure_size(w)
+		if absf(w.pos.x-ghost.position.x)<(other_size.x+size.x)*0.5-0.1 and absf(w.pos.z-ghost.position.z)<(other_size.y+size.y)*0.5-0.1: ghost_valid=false
+	for ob in obstacles:
+		if absf(ob.pos.x-ghost.position.x)<(ob.size.x+size.x)*0.5 and absf(ob.pos.z-ghost.position.z)<(ob.size.y+size.y)*0.5: ghost_valid=false
+	for trap in traps:
+		if absf(trap.pos.x-ghost.position.x)<(1.3+size.x)*0.5 and absf(trap.pos.z-ghost.position.z)<(1.3+size.y)*0.5: ghost_valid=false
+	if _in_rect(player.position,ghost.position,size,0.5): ghost_valid=false
+
+func _place_build() -> void:
+	_update_ghost()
+	if not is_instance_valid(ghost) or not ghost_valid: ui.toast("这个位置无法放置");return
+	var at=ghost.position
+	if build_mode in ["trap","foam"]:
+		if int(state.items.get(build_mode,0))<=0: ui.toast("陷阱已用完");_cancel_build();return
+		state.items[build_mode]-=1
+		_add_trap(build_mode,at)
+		ui.toast(str(Catalog.RES_NAMES[build_mode])+"已部署 · 敌人靠近自动触发")
+		_update_ghost()
+		return
+	var err=state.pay_build(build_mode)
+	if not err.is_empty(): ui.toast(err);return
+	var d=Catalog.BUILDINGS[build_mode]
+	var node=World.structure(world,build_mode,at)
+	node.rotation.y=PI/2 if build_vertical else 0
+	var record={"id":build_mode,"pos":at,"hp":float(d.hp),"max_hp":float(d.hp),"node":node,"initial":false,"open":false,"vertical":build_vertical,"turret":false,"level":1,"uid":Time.get_ticks_usec()}
+	if build_mode in ["wall","gate"]: walls.append(record)
+	else:
+		placed_buildings.append(record)
+		state.buildings.append({"id":build_mode,"uid":record.uid,"hp":record.hp})
+	ui.toast("%s建造完成" % d.name)
+	_update_ghost()
+
+func _recover_trap(trap: Dictionary) -> void:
+	if state.phase!="day" or not trap in traps or trap.get("active",false): return
+	if player.position.distance_to(trap.pos)>=2.2: return
+	state.items[trap.kind]=int(state.items.get(trap.kind,0))+1;trap.node.queue_free();traps.erase(trap)
+	ui.toast("已收回尚未触发的陷阱")
+
+func _cancel_build() -> void:
+	build_mode=""
+	if is_instance_valid(ghost): ghost.queue_free()
+	ghost=null
+
+func install_turret() -> void:
+	if not construction.is_empty(): ui.toast("已有一项城防施工正在进行");return
+	if state.day<3: ui.toast("自动机枪在守住第二夜后开放");return
+	var w=_nearest_wall(4.5)
+	if w.is_empty() or w.id=="gate": ui.toast("请站到要安装机枪的墙段旁边");return
+	if w.turret or w.get("constructing",false): ui.toast("该墙段已有设备或正在施工");return
+	if state.gold<650 or state.stock.metal<10: ui.toast("需要650金币与10已入库金属");return
+	state.gold-=650;state.stock.metal-=10
+	w["constructing"]=true;construction.append({"wall":w,"kind":"turret","left":8.0})
+	ui.toast("自动机枪安装开始，8秒后上线")
+
+func upgrade_wall() -> void:
+	if not construction.is_empty(): ui.toast("已有一项城防施工正在进行");return
+	if state.day<2: ui.toast("守住首夜后开放围墙强化");return
+	var w=_nearest_wall(4.5)
+	if w.is_empty() or w.id=="gate": ui.toast("请靠近一段围墙");return
+	if w.level>=2 or w.get("constructing",false): ui.toast("该墙已强化或正在施工");return
+	if state.gold<120 or state.stock.metal<5: ui.toast("需要120金币与5已入库金属");return
+	state.gold-=120;state.stock.metal-=5
+	w["constructing"]=true;construction.append({"wall":w,"kind":"upgrade","left":8.0})
+	ui.toast("围墙强化开始，保持原剩余耐久比例")
+
+func _update_construction(delta: float) -> void:
+	for task in construction.duplicate():
+		var w=task.wall
+		if w.hp<=0:
+			state.gold+=650 if task.kind=="turret" else 120;state.stock.metal+=10 if task.kind=="turret" else 5
+			construction.erase(task);continue
+		task.left-=delta
+		if task.left>0: continue
+		w.constructing=false
+		if task.kind=="turret":
+			w.turret=true;w["turret_node"]=World.turret(world);w.turret_node.position=w.pos
+		else:
+			w.hp=float(w.hp)/float(w.max_hp)*700;w.max_hp=700;w.level=2
+			World.box(w.node,Vector3(0,0.6,0.35),Vector3(1.75,0.95,0.12),Color("7d9690"))
+		construction.erase(task)
+		ui.toast("城防施工完成")
+
+func _add_trap(kind: String, at: Vector3, left: float=0.0) -> void:
+	var color=Color("78aa91") if kind=="foam" else Color("a58f5f")
+	var node=World.box(world,at+Vector3(0,0.08,0),Vector3(1.3,0.16,1.3),color)
+	World.ring(node,Vector3(0,0.03,0),1.0,color.lightened(0.35))
+	if left>0:World.ring(node,Vector3(0,0.03,0),3.0,color.lightened(0.35))
+	traps.append({"pos":at,"node":node,"kind":kind,"active":left>0,"left":left})
+
+func _update_traps(delta: float=0.0) -> void:
+	for trap in traps.duplicate():
+		if trap.active:
+			trap.left-=delta
+			if trap.left<=0:trap.node.queue_free();traps.erase(trap)
+	if state.phase!="night": return
+	for trap in traps.duplicate():
+		if trap.active: continue
+		for enemy in enemies.duplicate():
+			if enemy.pos.distance_to(trap.pos)<2.0:
+				if trap.kind=="foam":
+					trap.active=true;trap.left=8.0
+					World.ring(trap.node,Vector3(0,0.03,0),3.0,Color("78c6aa"))
+					break
+				_explode(trap.pos,4.0,180,80)
+				trap.node.queue_free();traps.erase(trap);break
+
+func _tracer(from: Vector3, to: Vector3, color: Color) -> void:
+	var node=World.box(world,(from+to)*0.5,Vector3(0.035,0.035,maxf(0.1,from.distance_to(to))),color)
+	if from.distance_to(to)>0.1: node.look_at(to,Vector3.UP)
+	node.material_override=World.material(color,true)
+	effects.append({"node":node,"type":"tracer","left":0.065,"duration":0.065})
+	_flash(from,Color("f6cf83"),0.045)
+
+func _flash(at: Vector3, color: Color, duration: float) -> void:
+	var node=World.box(world,at,Vector3(0.24,0.24,0.24),color)
+	node.material_override=World.material(color,true)
+	effects.append({"node":node,"type":"flash","left":duration,"duration":duration})
+
+func _hurt_flash(actor: Node3D) -> void:
+	_flash(actor.position+Vector3(0,1.1,0),Color("d88164"),0.09)
+
+func _update_effects(delta: float) -> void:
+	for fx in effects.duplicate():
+		fx.left-=delta
+		if fx.type=="grenade":
+			var t=1.0-float(fx.left)/float(fx.duration)
+			fx.node.position=fx.start.lerp(fx.target,t)+Vector3(0,sin(t*PI)*4,0)
+			if fx.left<=0: _explode(fx.target,4,100,40)
+		elif fx.type=="blast":
+			fx.node.scale=Vector3.ONE*(1.2-float(fx.left)/float(fx.duration)*0.2)
+		if fx.left<=0:
+			fx.node.queue_free();effects.erase(fx)
+
+func _make_sounds() -> void:
+	for id in ["shot","boom","alarm","dawn","rummage","found"]:
+		var duration=0.075 if id=="shot" else (0.4 if id=="boom" else 0.28 if id in ["rummage","found"] else 0.55)
+		var bytes=PackedByteArray();var samples=int(22050*duration)
+		bytes.resize(samples*2)
+		for i in range(samples):
+			var t=float(i)/22050.0;var envelope=pow(1.0-float(i)/samples,2)
+			var wave=sin(t*TAU*(700 if id=="alarm" else 440))
+			if id in ["shot","boom"]: wave=randf_range(-1,1)*0.6+sin(t*TAU*(130 if id=="shot" else 55))*0.4
+			if id=="rummage": wave=randf_range(-1,1)*0.28*(0.5+0.5*sin(t*TAU*13))
+			if id=="found": wave=sin(t*TAU*(420 if t<0.08 else 570))*0.24
+			bytes.encode_s16(i*2,int(wave*envelope*9500))
+		var stream=AudioStreamWAV.new();stream.format=AudioStreamWAV.FORMAT_16_BITS;stream.mix_rate=22050;stream.data=bytes
+		sounds[id]=stream
+	if DisplayServer.get_name()=="headless":return
+	var wind_bytes=PackedByteArray();var sample_count=22050*6;wind_bytes.resize(sample_count*2)
+	var wind_rng=RandomNumberGenerator.new();wind_rng.seed=813;var low=0.0
+	for i in range(sample_count):
+		low=lerpf(low,wind_rng.randf_range(-1,1),0.045)
+		var t=float(i)/22050.0
+		var fade=sin(PI*float(i)/sample_count)
+		var wind=low*(0.6+0.4*sin(t*TAU/6))+sin(t*TAU*48)*0.025
+		wind_bytes.encode_s16(i*2,int(wind*fade*11000))
+	var ambience=AudioStreamWAV.new();ambience.format=AudioStreamWAV.FORMAT_16_BITS;ambience.mix_rate=22050;ambience.data=wind_bytes;ambience.loop_mode=AudioStreamWAV.LOOP_FORWARD;ambience.loop_end=sample_count
+	var wind_player=AudioStreamPlayer.new();add_child(wind_player);wind_player.stream=ambience;wind_player.volume_db=-17;wind_player.play()
+
+func _sound(id: String) -> void:
+	if DisplayServer.get_name()=="headless": return
+	var audio=AudioStreamPlayer.new();add_child(audio);audio.stream=sounds[id];audio.volume_db=-13 if id=="shot" else -8;audio.finished.connect(audio.queue_free);audio.play()
+
+func _pack_pos(p: Vector3) -> Array:
+	return [p.x,p.y,p.z]
+
+func _unpack_pos(a: Array) -> Vector3:
+	return Vector3(float(a[0]),float(a[1]),float(a[2]))
+
+func save_game() -> void:
+	var data={"player":_pack_pos(player.position),"enemies":[],"walls":[],"buildings":[],"pois":[],"traps":[],"spawn_left":spawn_left,"night_total":night_total,"spawn_timer":spawn_timer,"enemy_serial":enemy_serial,"guard_direction":guard_direction,"followers":[],"construction":[],"grenades":[],"stamina":stamina,"attack_left":attack_left,"reload_left":reload_left,"grenade_cooldown":grenade_cooldown}
+	data.street=street.snapshot()
+	data.survival=survival.snapshot()
+	data.crouching=crouching
+	for e in enemies: data.enemies.append({"id":e.id,"kind":e.kind,"hp":e.hp,"pos":_pack_pos(e.pos),"cooldown":e.cooldown})
+	for group in [[walls,"walls"],[placed_buildings,"buildings"]]:
+		for w in group[0]:
+			var packed={}
+			for key in w:
+				if key in ["node","turret_node"]: continue
+				packed[key]=_pack_pos(w.pos) if key=="pos" else w[key]
+			data[group[1]].append(packed)
+	for p in pois+small_sites: data.pois.append({"id":p.id,"loot":p.loot.duplicate(),"people":p.people,"survivors":p.get("survivors",[]).duplicate(true),"opened":p.get("opened",false)})
+	for t in traps: data.traps.append({"pos":_pack_pos(t.pos),"kind":t.kind,"left":t.get("left",0.0)})
+	for f in followers: data.followers.append({"pos":_pack_pos(f.node.position),"person_name":f.person_name,"hp":f.get("hp",80.0),"survivor_id":f.get("survivor_id","")})
+	for c in construction: data.construction.append({"index":walls.find(c.wall),"kind":c.kind,"left":c.left})
+	for fx in effects:
+		if fx.type=="grenade": data.grenades.append({"left":fx.left,"duration":fx.duration,"start":_pack_pos(fx.start),"target":_pack_pos(fx.target)})
+	state.world_save=data
+	var result=state.save_to(save_path)
+	ui.toast("进度已保存到本机" if result==OK else "保存失败，请检查目录权限")
+
+func load_game() -> bool:
+	var source=save_path
+	if source==CURRENT_SAVE and not FileAccess.file_exists(source):source=LEGACY_SAVE
+	if not state.load_from(source): ui.toast("尚未找到有效存档，可重新开始或继续当前进度");return false
+	_cancel_build()
+	_reset_search()
+	world.queue_free()
+	walls=[];enemies=[];placed_buildings=[];followers=[];defenders={};traps=[];effects=[];construction=[]
+	_make_world()
+	street=Street.new();street.game=self
+	survival=Survival.new();survival.game=self
+	var data=state.world_save
+	crouching=bool(data.get("crouching",false))
+	if data.is_empty(): ended=false;_apply_phase_lighting();street.prepare_day();survival.seed_waiting_people();return true
+	player.position=_unpack_pos(data.player)
+	for w in walls: w.node.queue_free()
+	walls=[]
+	for group in [["walls",walls],["buildings",placed_buildings]]:
+		for packed in data.get(group[0],[]):
+			var w=packed.duplicate(true);w.pos=_unpack_pos(packed.pos)
+			w.node=World.structure(world,w.id,w.pos)
+			if w.id=="gate" and w.get("initial",false): w.node.scale.x=1.5
+			if w.get("vertical",false): w.node.rotation.y=PI/2
+			if w.get("open",false): w.node.position.y=-1.5
+			if w.get("turret",false): w.turret_node=World.turret(world);w.turret_node.position=w.pos
+			if w.get("plated",false):survival.decorate_plate(w)
+			if float(w.hp)<=0: w.node.hide()
+			group[1].append(w)
+	_rebuild_collision_grid()
+	for e in data.get("enemies",[]):
+		var record=_spawn_enemy(e.kind,_unpack_pos(e.pos));record.id=int(e.id);record.hp=float(e.hp);record.cooldown=float(e.cooldown)
+	var sites_by_id={}
+	for p in pois+small_sites:sites_by_id[p.id]=p
+	for packed in data.get("pois",[]):
+		if sites_by_id.has(packed.id):
+			var p=sites_by_id[packed.id]
+			p.loot=packed.loot;p.people=int(packed.people)
+			p.opened=bool(packed.get("opened",false))
+			if packed.has("survivors"):p.survivors=packed.survivors
+	for p in pois+small_sites: _refresh_poi(p)
+	for t in data.get("traps",[]):
+		_add_trap(t.kind,_unpack_pos(t.pos),float(t.get("left",0)))
+	for f in data.get("followers",[]):
+		var node=World.actor(world,Color("aaa789"));node.position=_unpack_pos(f.pos)
+		followers.append({"node":node,"person_name":f.person_name,"hp":f.get("hp",80.0),"survivor_id":f.get("survivor_id","")})
+	for c in data.get("construction",[]):
+		if int(c.index)>=0 and int(c.index)<walls.size(): construction.append({"wall":walls[int(c.index)],"kind":c.kind,"left":float(c.left)})
+	for packed in data.get("grenades",[]):
+		var start=_unpack_pos(packed.start);var target=_unpack_pos(packed.target)
+		var node=World.cylinder(world,start,0.15,0.28,Color("c6b572"))
+		effects.append({"node":node,"type":"grenade","left":float(packed.left),"duration":float(packed.duration),"start":start,"target":target})
+	spawn_left=int(data.get("spawn_left",0));night_total=int(data.get("night_total",0));spawn_timer=float(data.get("spawn_timer",1));enemy_serial=int(data.get("enemy_serial",1000));guard_direction=int(data.get("guard_direction",0))
+	street.restore(data.get("street",{}))
+	survival.restore(data.get("survival",{}))
+	_rebuild_collision_grid()
+	_apply_phase_lighting();state.reconcile_jobs()
+	stamina=float(data.get("stamina",100));attack_left=float(data.get("attack_left",0));reload_left=float(data.get("reload_left",0));grenade_cooldown=float(data.get("grenade_cooldown",0))
+	ended=false;_update_effects(0.0);ui.toast("已恢复保存时的完整进度")
+	return true

@@ -1,0 +1,14 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+SMALL SITE COUNTS { "tree": 8, "bin": 4, "car": 5, "debris": 3 }
+PASS street container types have accessible standing points
+PASS car has a short search with no early award
+PASS leaving cancels search and keeps loot in place
+PASS full bag leaves searched loot behind
+PASS returning collects the smaller reward exactly once
+PASS search state saved and loaded
+PASS reload does not refill exhausted trunk
+PASS large site takes longer than trunk
+PASS large search still receives supplies and recruits
+PASS daytime searches remain inactive at night
+V041 SEARCH: 0 failures

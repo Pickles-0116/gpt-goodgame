@@ -1,0 +1,24 @@
+# Godot 本地导入缓存
+game/.godot/
+.godot/
+
+# 构建与便携包（本仓库只保存源码）
+build/
+*.pck
+*.exe
+
+# 本地引擎、模型压缩包和下载缓存
+tools/godot/
+tools/character-models/
+tools/city-models/
+tools/*.zip
+
+# 测试生成的 Godot 用户数据与本地启动日志
+qa/test-userdata/
+game/playtest*.log
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp

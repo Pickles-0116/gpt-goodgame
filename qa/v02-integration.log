@@ -1,0 +1,18 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS: 白天场景没有僵尸
+PASS: 真实城镇地点与围墙已生成
+PASS: 搜索获得食物且两名幸存者开始跟随
+PASS: 入库与接收居民生效
+PASS: 僵尸遇到封闭墙段会拆墙
+PASS: 场景击杀实际发金币并移除敌人
+PASS: 场景中可训练步枪手
+PASS: 协防会自主装填射击并消耗仓库弹药
+PASS: 墙载自动机枪施工完成且不占人口
+PASS: 白天消耗一件探索陷阱进行实体部署
+PASS: 一次性陷阱触发爆炸后消失
+PASS: 投掷手雷真实爆炸并消耗库存
+PASS: 有残敌时不能进入白天
+PASS: 全夜敌人清完后进入无僵尸白天
+PASS: 真实存档读取保留金币与转职身份
+INTEGRATION: 0 failures

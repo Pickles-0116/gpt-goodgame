@@ -1,0 +1,51 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+[   0% ] first_scan_filesystem | Started 项目初始化 (5 steps)
+[   0% ] first_scan_filesystem | 正在扫描文件结构……
+[  16% ] first_scan_filesystem | 正在加载全局类名……
+[  33% ] first_scan_filesystem | 正在校验 GDExtension……
+[  50% ] first_scan_filesystem | 正在创建自动加载脚本……
+[  66% ] first_scan_filesystem | 正在初始化插件……
+[  83% ] first_scan_filesystem | 正在启动文件扫描……
+[ DONE ] first_scan_filesystem
+
+[   0% ] update_scripts_classes | Started 正在注册全局类…… (5 steps)
+[   0% ] update_scripts_classes | 
+[  16% ] update_scripts_classes | 
+[  33% ] update_scripts_classes | 
+[  50% ] update_scripts_classes | 
+[  66% ] update_scripts_classes | 
+[ DONE ] update_scripts_classes
+
+[   0% ] reimport | Started 正在导入或重新导入资产 (1 steps)
+[   0% ] reimport | 正在准备重新加载文件……
+[   0% ] reimport | 正在执行重新加载前的操作……
+[   0% ] reimport | icon.svg
+[  50% ] reimport | 正在结束资产导入……
+[ DONE ] reimport
+
+[   0% ] reimport | Started 正在导入或重新导入资产 (1 steps)
+[   0% ] reimport | 正在执行重新加载后的操作……
+[ DONE ] reimport
+
+[   0% ] savepack | Started 打包中 (102 steps)
+[   1% ] savepack | 保存文件：res://scripts/catalog.gdc
+[  15% ] savepack | 保存文件：res://scripts/game_state.gdc
+[  29% ] savepack | 保存文件：res://scripts/hud.gdc
+[  42% ] savepack | 保存文件：res://scripts/main.gdc
+[  57% ] savepack | 保存文件：res://scripts/world_builder.gdc
+[  70% ] savepack | 保存文件：res://.godot/exported/133200997/export-3070c538c03ee49b7677ff960a3f5195-main.scn
+[  84% ] savepack | 保存文件：res://.godot/imported/icon.svg-218a8f2b3041327d8a5756f3a245f83b.ctex
+[  84% ] savepack | 保存文件：res://icon.svg.import
+[  84% ] savepack | 保存文件：res://scripts/catalog.gd.remap
+[  84% ] savepack | 保存文件：res://scripts/game_state.gd.remap
+[  84% ] savepack | 保存文件：res://scripts/hud.gd.remap
+[  84% ] savepack | 保存文件：res://scripts/main.gd.remap
+[  84% ] savepack | 保存文件：res://scripts/world_builder.gd.remap
+[  84% ] savepack | 保存文件：res://main.tscn.remap
+[  84% ] savepack | 保存文件：res://.godot/global_script_class_cache.cfg
+[  84% ] savepack | 保存文件：res://icon.svg
+[  84% ] savepack | 保存文件：res://.godot/uid_cache.bin
+[  84% ] savepack | 保存文件：res://project.binary
+[ DONE ] savepack
+

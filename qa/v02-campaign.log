@@ -1,0 +1,6 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+{"core":1000.0,"gold":420,"night":1,"player_hp":100.0,"remaining":0,"residents":2,"ticks":1416}
+{"core":1000.0,"gold":490,"night":2,"player_hp":100.0,"remaining":0,"residents":2,"ticks":1747}
+{"core":1000.0,"gold":470,"night":3,"player_hp":100.0,"remaining":0,"residents":4,"ticks":2705}
+PASS: 三夜连续模拟完成；正常开局预算、协防转职、住房扩建和墙载自动机枪均投入流程
