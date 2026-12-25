@@ -26,6 +26,10 @@ var shortage = 0
 var total_kills = 0
 var next_resident_id = 1
 var world_save = {}
+var safe_level = 0
+var auto_repair_enabled = true
+var wood_packs_today = 0
+var night_side_choice = ""
 
 func buy(id: String, warehouse: bool = false) -> String:
 	if Catalog.WEAPONS.has(id):
@@ -54,6 +58,53 @@ func buy(id: String, warehouse: bool = false) -> String:
 			ammo[d.ammo] += int(d.amount)
 		return ""
 	return "该物品不能采购；战术道具需要白天探索获取"
+
+func sell_metal(amount: int) -> String:
+	amount = int(amount)
+	if amount <= 0:
+		return "出售数量必须大于 0"
+	if amount > int(stock.get("metal", 0)):
+		return "废金属不足"
+	stock.metal = int(stock.get("metal", 0)) - amount
+	gold += amount * Catalog.METAL_SELL_PRICE
+	return ""
+
+func buy_wood_pack() -> String:
+	if wood_packs_today >= int(Catalog.WOOD_PACK.daily):
+		return "今日应急木材已售完，黎明后再来"
+	var price = int(Catalog.WOOD_PACK.price)
+	if gold < price:
+		return "金币不足，需要 %d" % price
+	gold -= price
+	stock.wood = int(stock.get("wood", 0)) + int(Catalog.WOOD_PACK.amount)
+	wood_packs_today += 1
+	return ""
+
+func expand_camp() -> String:
+	if safe_level >= Catalog.CAMP_LEVELS.size() - 1:
+		return "营地已达到最大范围"
+	var next = Catalog.CAMP_LEVELS[safe_level + 1]
+	if gold < int(next.price) or int(stock.get("wood", 0)) < int(next.wood) or int(stock.get("metal", 0)) < int(next.metal):
+		return "扩建需要 %d金币 / %d木材 / %d金属" % [int(next.price), int(next.wood), int(next.metal)]
+	gold -= int(next.price)
+	stock.wood = int(stock.get("wood", 0)) - int(next.wood)
+	stock.metal = int(stock.get("metal", 0)) - int(next.metal)
+	safe_level += 1
+	return ""
+
+func safe_half() -> float:
+	var index = clampi(safe_level, 0, Catalog.CAMP_LEVELS.size() - 1)
+	return float(Catalog.CAMP_LEVELS[index].half)
+
+func scheduled_night_sides(day_value: int = -1) -> Array:
+	var d = day if day_value < 0 else day_value
+	if d <= 1:
+		return [0]
+	if d == 2:
+		return [0, 1 if night_side_choice == "east" else 2]
+	if d == 3:
+		return [0, 1, 2]
+	return [0, 1, 2, 3]
 
 func upgrade_weapon() -> String:
 	if current_weapon == "melee":
@@ -214,7 +265,13 @@ func pay_build(id: String) -> String:
 		return "未知建筑"
 	var d = Catalog.BUILDINGS[id]
 	if gold < d.price or stock.wood < d.wood or stock.metal < d.metal:
-		return "缺少金币或已入库建材：需要 %d金币 / %d木材 / %d金属" % [d.price, d.wood, d.metal]
+		var missing:Array[String]=[]
+		if gold < int(d.price): missing.append("%d金币" % (int(d.price)-gold))
+		if int(stock.get("wood",0)) < int(d.wood): missing.append("%d木材" % (int(d.wood)-int(stock.get("wood",0))))
+		if int(stock.get("metal",0)) < int(d.metal): missing.append("%d金属" % (int(d.metal)-int(stock.get("metal",0))))
+		var message="缺少已入库建材：还需要 "+" / ".join(missing)
+		if int(stock.get("wood",0)) < int(d.wood): message+="；应急木材可在 P → 资源回收购买"
+		return message
 	for key in ["cloth","medical"]:
 		if int(stock.get(key,0)) < int(d.get(key,0)):
 			return "还需要 %d %s入库" % [int(d[key]), Catalog.RES_NAMES[key]]
@@ -284,19 +341,26 @@ func dawn() -> void:
 	day += 1
 	phase = "day"
 	day_time = 240.0
+	wood_packs_today = 0
 
 func snapshot() -> Dictionary:
 	var data = {}
-	for key in ["gold","day","phase","hp","core_hp","day_time","stock","bag","items","ammo","warehouse_ammo","weapons","levels","clips","current_weapon","residents","training","rewarded","completed","buildings","beds","shortage","total_kills","next_resident_id","world_save"]:
+	for key in ["gold","day","phase","hp","core_hp","day_time","stock","bag","items","ammo","warehouse_ammo","weapons","levels","clips","current_weapon","residents","training","rewarded","completed","buildings","beds","shortage","total_kills","next_resident_id","world_save","safe_level","auto_repair_enabled","wood_packs_today","night_side_choice"]:
 		data[key] = get(key)
 	return data.duplicate(true)
 
 func restore(data: Dictionary) -> void:
+	# New fields are optional for 0.4.1 saves; reset them before applying data.
+	safe_level = int(data.get("safe_level", 0))
+	auto_repair_enabled = bool(data.get("auto_repair_enabled", true))
+	wood_packs_today = int(data.get("wood_packs_today", 0))
+	night_side_choice = str(data.get("night_side_choice", ""))
 	for key in snapshot():
 		if data.has(key):
 			set(key, data[key])
 	# JSON represents every number as a float; identifiers feed integer arithmetic.
-	for key in ["gold","day","beds","shortage","total_kills","next_resident_id"]: set(key, int(get(key)))
+	for key in ["gold","day","beds","shortage","total_kills","next_resident_id","safe_level","wood_packs_today"]: set(key, int(get(key)))
+	safe_level = clampi(safe_level, 0, Catalog.CAMP_LEVELS.size() - 1)
 	for person in residents:
 		for key in ["id","post","clip"]: person[key] = int(person[key])
 		if not person.has("survivor_id"): person.survivor_id = "resident-%d" % person.id
@@ -321,8 +385,11 @@ func load_from(path: String = "user://emberhold_save.json") -> bool:
 	return true
 
 func _valid_snapshot(data: Dictionary) -> bool:
+	var optional = ["safe_level","auto_repair_enabled","wood_packs_today","night_side_choice"]
 	for key in snapshot():
-		if not data.has(key): return false
+		if not data.has(key):
+			if key in optional: continue
+			return false
 		var kind = typeof(get(key));var actual = typeof(data[key])
 		if kind in [TYPE_INT, TYPE_FLOAT]:
 			if not actual in [TYPE_INT, TYPE_FLOAT]: return false

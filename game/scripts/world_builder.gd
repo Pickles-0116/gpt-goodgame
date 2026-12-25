@@ -92,8 +92,8 @@ static func structure(parent: Node3D, id: String, at: Vector3) -> Node3D:
 		for x in [-width * 0.32,width * 0.32]:
 			for height in [0.35,1.02]:
 				cylinder(root,Vector3(x,height,0.41),0.045,0.035,Color("b0a984")).rotation.x = PI/2
-	elif id in ["bench","aid","clinic","cook"]:
-		var top_color=Color("759797") if id in ["aid","clinic"] else Color("847249")
+	elif id in ["bench","aid","clinic","cook","repair"]:
+		var top_color=Color("759797") if id in ["aid","clinic"] else Color("7c8f84") if id=="repair" else Color("847249")
 		box(root,Vector3(0,0.07,0),Vector3(2.8,0.14,2.7),Color("414c49"))
 		box(root,Vector3(0,0.83,0),Vector3(2.3,0.18,1.35),top_color)
 		for x in [-0.9,0.9]:box(root,Vector3(x,0.42,0),Vector3(0.18,0.75,1.05),Color("414b47"))
@@ -106,6 +106,10 @@ static func structure(parent: Node3D, id: String, at: Vector3) -> Node3D:
 		elif id=="cook":
 			cylinder(root,Vector3(0.4,1.07,0),0.36,0.3,Color("303c3c"))
 			cylinder(root,Vector3(0.4,1.24,0),0.38,0.08,Color("a09c80"))
+		elif id=="repair":
+			box(root,Vector3(0,1.2,0),Vector3(1.1,0.26,0.7),Color("3f5354"))
+			box(root,Vector3(0.35,1.4,0),Vector3(0.35,0.42,0.35),Color("c39b59"))
+			for x in [-0.75,0.75]:cylinder(root,Vector3(x,0.94,0.55),0.08,0.5,Color("b8c3b7"))
 		else:
 			box(root,Vector3(0,1.39,-0.57),Vector3(2.3,0.88,0.1),Color("5b6155"))
 			for x in [-0.65,0.0,0.65]:box(root,Vector3(x,1.45,-0.49),Vector3(0.12,0.38,0.06),Color("a6ac9c"))
@@ -206,7 +210,7 @@ static func build(parent: Node3D) -> Dictionary:
 		box(parent,at+Vector3(0,0.12,0),Vector3(2.4,0.24,2.1),Color("6e7762"))
 		var tent=cylinder(parent,at+Vector3(0,1.05,0),1.25,1.8,Color("9a9872"),0.12)
 		tent.rotation.y=PI/4
-		data.obstacles.append({"pos":at,"size":Vector2(2.1,2.1)})
+		data.obstacles.append({"pos":at,"size":Vector2(2.1,2.1),"soft":true})
 	for x in [-2,0]:
 		ring(parent,Vector3(x,0.07,-12),0.65,Color("d4ad65"))
 	for x in range(-10,11,2):
@@ -222,13 +226,13 @@ static func build(parent: Node3D) -> Dictionary:
 	data.walls.append({"id":"gate","pos":Vector3(0,0,12),"hp":400.0,"max_hp":400.0,"node":gate_node,"initial":true,"open":true,"vertical":false,"turret":false,"level":1})
 	gate_node.position.y = -1.5
 	var poi_defs = [
-		{"id":"near_home","name":"01 旧街民居","kind":"home","pos":Vector3(-8,0,-21),"loot":{"food":6,"water":6,"wood":10,"ammo9":12,"cloth":4,"bandage":1},"people":2},
+		{"id":"near_home","name":"01 旧街民居","kind":"home","pos":Vector3(-8,0,-21),"loot":{"food":6,"water":6,"wood":12,"ammo9":12,"cloth":4,"bandage":1},"people":2},
 		{"id":"market","name":"02 长街超市","kind":"market","pos":Vector3(-33,0,-22),"loot":{"food":12,"water":6},"people":0},
 		{"id":"police","name":"03 警务检查站","kind":"police","pos":Vector3(3,0,-37),"loot":{"ammo9":36,"ammo_rifle":18,"ammo_shell":6,"grenade":1,"trap":2,"medkit":1,"medical":2,"hemostat":1,"cleanser":1},"people":0},
-		{"id":"works","name":"04 五金维修厂","kind":"works","pos":Vector3(33,0,-17),"loot":{"wood":20,"metal":10,"rubber":4},"people":0},
-		{"id":"water","name":"05 旧水塔","kind":"water","pos":Vector3(32,0,23),"loot":{"water":18,"wood":10},"people":0},
-		{"id":"shelter","name":"06 居民避难所","kind":"home","pos":Vector3(-31,0,24),"loot":{"food":6,"water":6,"wood":10,"metal":5,"cloth":3,"bandage":1},"people":0},
-		{"id":"depot","name":"07 工程物资仓","kind":"works","pos":Vector3(30,0,-39),"loot":{"ammo9":24,"ammo_rifle":12,"wood":20,"metal":15,"trap":1,"rubber":3},"people":0}
+		{"id":"works","name":"04 五金维修厂","kind":"works","pos":Vector3(33,0,-17),"loot":{"wood":24,"metal":6,"rubber":4},"people":0},
+		{"id":"water","name":"05 旧水塔","kind":"water","pos":Vector3(32,0,23),"loot":{"water":18,"wood":12},"people":0},
+		{"id":"shelter","name":"06 居民避难所","kind":"home","pos":Vector3(-31,0,24),"loot":{"food":6,"water":6,"wood":12,"metal":3,"cloth":3,"bandage":1},"people":0},
+		{"id":"depot","name":"07 工程物资仓","kind":"works","pos":Vector3(30,0,-39),"loot":{"ammo9":24,"ammo_rifle":12,"wood":24,"metal":10,"trap":1,"rubber":3},"people":0}
 	]
 	for p in poi_defs:
 		var building = Node3D.new()
@@ -276,6 +280,7 @@ static func build(parent: Node3D) -> Dictionary:
 		if int(p.people) > 0:
 			for i in range(int(p.people)):
 				var civilian = actor(marker,Color("a9a283"))
+				civilian.rotation.y = 0.71
 				civilian.position = Vector3(1.7 + i*0.8,0,0)
 	_build_city_blocks(parent,data,rng)
 	var cars = [[Vector3(-22,0,-9),"car_stationwagon",0.1],[Vector3(23,0,9),"car_hatchback",-0.18],[Vector3(-39,0,26),"car_sedan",PI/2],[Vector3(8,0,-34),"car_police",PI/2],[Vector3(29,0,-11),"car_taxi",0.2]]
@@ -369,8 +374,8 @@ static func _build_aftermath(parent: Node3D, data: Dictionary, rng: RandomNumber
 		for x in [-0.8,0,0.8]:
 			var stripe=box(barricade,Vector3(x,0.65,0.2),Vector3(0.32,0.85,0.025),Color("333a35"));stripe.rotation.z=-0.35
 		for x in [-0.9,0.9]:box(barricade,Vector3(x,0.2,0),Vector3(0.16,0.4,0.9),Color("4d5148"))
-		data.obstacles.append({"pos":at,"size":Vector2(2.5,0.9)})
-		data.search_props.append({"id":"debris-%d-%d" % [int(at.x),int(at.z)],"label":"废弃路障杂物","kind":"debris","pos":at+Vector3(0.9,0,1.15),"loot":{"wood":2} if at.x<0 else {"metal":1}})
+		data.obstacles.append({"pos":at,"size":Vector2(2.5,0.9),"soft":true})
+		data.search_props.append({"id":"debris-%d-%d" % [int(at.x),int(at.z)],"label":"废弃路障杂物","kind":"debris","pos":at+Vector3(0.9,0,1.15),"loot":{"wood":2} if at.x<0 else {"wood":1}})
 	for at in [Vector3(-11,0,-22),Vector3(6,0,-38),Vector3(-33,0,21)]:
 		box(parent,at+Vector3(0,0.58,0),Vector3(0.9,1.15,0.08),Color("343f3b"))
 		for i in range(3):box(parent,at+Vector3(0,0.9-i*0.22,0.055),Vector3(0.62 if i!=1 else 0.4,0.06,0.015),Color("b8aa84"))
@@ -417,7 +422,7 @@ static func _build_city_blocks(parent: Node3D, data: Dictionary, rng: RandomNumb
 				City.model(parent,"trash_A",at + Vector3(0,0,3.4),Vector3(0.5,0.8,0.5))
 				data.obstacles.append({"pos":at + Vector3(0,0,2.0),"size":Vector2(0.7,1.7)})
 				data.obstacles.append({"pos":at + Vector3(0,0,3.4),"size":Vector2(0.5,0.5)})
-				data.search_props.append({"id":"bin-%s-%d" % [str(x),z],"label":"路边废物桶","kind":"bin","pos":at+Vector3(0.9 if x<0 else -0.9,0,3.4),"loot":{"metal":1} if z==-12 else {"cloth":1}})
+				data.search_props.append({"id":"bin-%s-%d" % [str(x),z],"label":"路边废物桶","kind":"bin","pos":at+Vector3(0.9 if x<0 else -0.9,0,3.4),"loot":{"wood":1} if z==-12 else {"cloth":1}})
 	for at in [Vector3(-28,0,-18),Vector3(28,0,20),Vector3(17,0,-28)]:
 		City.model(parent,"firehydrant",at,Vector3(0.5,0.85,0.5),0.0,Color(0.70,0.61,0.51))
 	for at in [Vector3(-28,0,-28),Vector3(28,0,22),Vector3(18,0,-20)]:

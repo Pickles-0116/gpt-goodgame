@@ -68,7 +68,7 @@ func prepare_day() -> void:
 	rescue_note = "求助：" + ("、".join(places) if not places.is_empty() else "暂无新的求助地点")
 	var index = (generated_day-2) % SUPPLY_SITES.size()
 	var need: int = game.state.residents.size()+1
-	var stock = {"food":maxi(6,need), "water":maxi(6,need), "wood":10, "metal":5}
+	var stock = {"food":maxi(6,need), "water":maxi(6,need), "wood":14, "metal":3}
 	if generated_day % 2 == 0:
 		stock.merge({"rubber":4,"cloth":4,"bandage":1})
 	else:
@@ -93,6 +93,8 @@ func enemy_drop(enemy: Dictionary) -> void:
 		spawn_cache("kill-%d" % int(enemy.id),enemy.pos,{"tendon":1},"跑者韧腱")
 	elif enemy.kind == "brute":
 		spawn_cache("kill-%d" % int(enemy.id),enemy.pos,{"bone":2},"破墙者骨甲片")
+	elif enemy.kind == "armored" and game.rng.randf() < 0.5:
+		spawn_cache("kill-%d" % int(enemy.id),enemy.pos,{"bone":1},"护甲感染者骨甲片")
 
 func collect(cache: Dictionary) -> void:
 	var gained: Array[String] = []
@@ -155,6 +157,10 @@ func interact(at: Vector3, pressed: bool) -> bool:
 			return true
 	for building in game.placed_buildings:
 		if float(building.hp) <= 0 or at.distance_to(building.pos) >= 3.2: continue
+		if building.id=="repair":
+			game.interaction_hint = "[E] 查看自动维修站"
+			if pressed: game.ui.show_repair_station(building)
+			return true
 		if building.id in ["aid","clinic","bench","cook"]:
 			game.interaction_hint = "[E] 使用 " + str(Catalog.BUILDINGS[building.id].name)
 			if pressed: game.ui.show_facility(building)

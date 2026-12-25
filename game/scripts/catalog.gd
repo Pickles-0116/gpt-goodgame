@@ -22,8 +22,16 @@ const BUILDINGS = {
 	"tent": {"name":"应急宿营帐篷", "price":80, "wood":8, "metal":0, "hp":180.0, "size":Vector2(3,3), "beds":2, "desc":"床位 +2 · 无需居民操作；先扩床位再救人"},
 	"house": {"name":"幸存者住所", "price":180, "wood":20, "metal":0, "hp":400.0, "size":Vector2(5,5), "desc":"居民床位 +4"},
 	"farm": {"name":"种植农田", "price":200, "wood":20, "metal":0, "hp":300.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4食物"},
-	"water": {"name":"净水工作站", "price":220, "wood":15, "metal":5, "hp":350.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4淡水"}
+	"water": {"name":"净水工作站", "price":220, "wood":15, "metal":5, "hp":350.0, "size":Vector2(5,5), "desc":"分配普通居民，每人每天最多产出4淡水"},
+	"repair": {"name":"自动维修站", "price":120, "wood":10, "metal":0, "hp":300.0, "size":Vector2(3,3), "desc":"空闲时自动修补安全区内的围墙与城门；每4秒最多75点，消耗10金币和1木材"}
 }
+const CAMP_LEVELS = [
+	{"name":"初始营地", "half":17.0, "price":0, "wood":0, "metal":0},
+	{"name":"一级营地", "half":23.0, "price":150, "wood":12, "metal":0},
+	{"name":"二级营地", "half":30.0, "price":400, "wood":25, "metal":8}
+]
+const METAL_SELL_PRICE = 4
+const WOOD_PACK = {"amount":10, "price":80, "daily":2}
 const STACK = {"food":6, "water":6, "wood":10, "metal":5, "trap":2, "foam":2, "repairkit":2, "cloth":10, "rubber":10, "tendon":5, "bone":5, "medical":5}
 const RES_NAMES = {"food":"食物", "water":"淡水", "wood":"木材", "metal":"废金属", "grenade":"手雷", "trap":"爆破陷阱", "foam":"缠绕陷阱", "repairkit":"加固包", "medkit":"医疗包", "ammo9":"9mm子弹", "ammo_rifle":"步枪子弹", "ammo_shell":"霰弹", "cloth":"布料", "rubber":"橡胶", "tendon":"跑者韧腱", "bone":"破墙者骨甲片", "medical":"医疗辅料", "plate":"复合护板", "bandage":"绷带", "hemostat":"止血包", "cleanser":"消毒用品", "painkiller":"止痛药", "antibiotic":"抑菌药", "antidote":"解毒剂", "meal":"熟食餐", "flare":"信号棒"}
 const LOGISTICS = {
@@ -47,7 +55,9 @@ const RECIPES = {
 const ENEMIES = {
 	"walker": {"name":"游荡感染者", "hp":60.0, "speed":1.7, "damage":10.0, "wall_damage":12.0, "reward":15, "color":"#8d9b69"},
 	"runner": {"name":"奔跑感染者", "hp":48.0, "speed":3.3, "damage":8.0, "wall_damage":8.0, "reward":20, "color":"#c09866"},
-	"brute": {"name":"破墙者", "hp":300.0, "speed":1.1, "damage":25.0, "wall_damage":60.0, "reward":80, "color":"#b76d57"}
+	"brute": {"name":"破墙者", "hp":300.0, "speed":1.1, "damage":25.0, "wall_damage":60.0, "reward":80, "color":"#b76d57"},
+	"armored": {"name":"护甲感染者", "hp":480.0, "speed":1.2, "damage":25.0, "wall_damage":45.0, "reward":100, "color":"#657a72", "interval":1.5, "front_armor":0.35},
+	"cyst": {"name":"囊肿感染者", "hp":120.0, "speed":1.5, "damage":10.0, "wall_damage":30.0, "reward":45, "color":"#9aad62", "interval":4.5, "ranged":true, "range":10.0}
 }
 
 static func weapon_damage(id: String, level: int) -> float:

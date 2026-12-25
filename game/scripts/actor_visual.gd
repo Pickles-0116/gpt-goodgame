@@ -1,7 +1,7 @@
 extends RefCounted
 
 const City = preload("res://scripts/city_visuals.gd")
-static var actor_scene: PackedScene
+static var actor_scenes: Dictionary = {}
 static var tinted_materials: Dictionary = {}
 static var accessory_materials: Dictionary = {}
 static var contact_shadow_mesh: CylinderMesh
@@ -15,21 +15,29 @@ static func create(parent: Node3D, color: Color, kind: String) -> Node3D:
 	root.set_meta("manual_animation", kind != "player")
 	root.set_meta("animation_elapsed", randf() * CROWD_ANIMATION_INTERVAL)
 	parent.add_child(root)
-	if actor_scene == null: actor_scene = load("res://assets/characters/Rogue.glb") as PackedScene
+	var infected = kind in ["zombie","brute","runner","armored","cyst"]
+	var scene_path = "res://assets/characters/Barbarian.glb" if infected else "res://assets/characters/Rogue.glb"
+	if not actor_scenes.has(scene_path):
+		actor_scenes[scene_path] = load(scene_path) as PackedScene
+	var actor_scene = actor_scenes.get(scene_path) as PackedScene
 	if actor_scene:
 		var person: Node3D = actor_scene.instantiate()
 		root.add_child(person)
 		for mesh in person.find_children("*", "MeshInstance3D", true, false):
 			var lower = mesh.name.to_lower()
-			if kind == "zombie":
+			if infected:
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if infected and ("hat" in lower or "helmet" in lower):
+				mesh.hide()
 			if "knife" in lower or "crossbow" in lower or "quiver" in lower or "sword" in lower or "cape" in lower or "throwable" in lower:
 				mesh.hide()
 		var bounds = City.bounds_of(person)
 		var factor = 1.84 / maxf(bounds.size.y, 0.1)
 		person.scale = Vector3.ONE * factor
 		person.position = -Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z) * factor
-		person.rotation.y = PI
+		# The imported KayKit characters face +Z; keep the model front aligned with
+		# the root's forward direction instead of flipping every actor backwards.
+		person.rotation.y = 0.0
 		root.set_meta("visual", person)
 		for node in person.find_children("*", "AnimationPlayer", true, false):
 			root.set_meta("animation_player", node)
@@ -47,7 +55,7 @@ static func create(parent: Node3D, color: Color, kind: String) -> Node3D:
 			var lower = mesh.name.to_lower()
 			if "knife" in lower or "crossbow" in lower or "quiver" in lower or "sword" in lower or "cape" in lower or "throwable" in lower:
 				mesh.hide()
-			if kind in ["zombie","brute","raider"]:
+			if kind in ["zombie","brute","runner","armored","cyst","raider"]:
 				for i in range(mesh.mesh.get_surface_count()):
 					var original = mesh.get_active_material(i)
 					if original is StandardMaterial3D:
@@ -71,10 +79,36 @@ static func create(parent: Node3D, color: Color, kind: String) -> Node3D:
 		_piece(crowbar,Vector3(0.32,1.05,0.91),Vector3(0.065,0.25,0.065),Color("bdc3b4"))
 		_piece(crowbar,Vector3(0.32,1.15,0.84),Vector3(0.065,0.065,0.2),Color("bdc3b4"))
 		_piece(root,Vector3(0,1.22,0.20),Vector3(0.32,0.30,0.08),Color("435c5d") if kind == "player" else Color("6e7153"))
-	if kind == "zombie": _add_contact_shadow(root)
+	if infected:
+		_add_contact_shadow(root)
+		_add_infected_face(root, kind)
+		_add_infected_gear(root, kind)
 	if kind == "brute": root.scale = Vector3.ONE * 1.4
+	elif kind == "armored": root.scale = Vector3.ONE * 1.18
+	elif kind == "runner": root.scale = Vector3(0.9,0.96,0.9)
 	animate(root, false, 0.0)
 	return root
+
+static func _add_infected_face(root: Node3D, _kind: String) -> void:
+	# Simple readable eyes and jaw on the front (+Z) side of the current character front.
+	for x in [-0.07,0.07]:
+		_piece(root,Vector3(x,1.61,0.17),Vector3(0.055,0.045,0.025),Color("d8e2ad"))
+	_piece(root,Vector3(0,1.49,0.17),Vector3(0.16,0.045,0.028),Color("40262a"))
+
+static func _add_infected_gear(root: Node3D, kind: String) -> void:
+	if kind=="runner":
+		_piece(root,Vector3(0,1.62,-0.12),Vector3(0.28,0.12,0.10),Color("3f4d3e"))
+	elif kind=="brute":
+		for x in [-0.38,0.38]:
+			_piece(root,Vector3(x,1.40,0),Vector3(0.25,0.24,0.42),Color("4e5a4c"))
+	elif kind=="armored":
+		_piece(root,Vector3(0,1.16,0.16),Vector3(0.48,0.46,0.12),Color("596b69"))
+		for x in [-0.33,0.33]:
+			_piece(root,Vector3(x,1.42,0.02),Vector3(0.22,0.18,0.40),Color("4e5e5c"))
+		_piece(root,Vector3(0,1.08,-0.24),Vector3(0.22,0.24,0.10),Color("b25d4c"))
+	elif kind=="cyst":
+		_piece(root,Vector3(0,1.18,-0.23),Vector3(0.46,0.52,0.38),Color("829c45"))
+		_piece(root,Vector3(0.24,1.36,0.04),Vector3(0.18,0.22,0.22),Color("9db55b"))
 
 static func equip(root: Node3D, id: String) -> void:
 	if not root.has_meta("gun"):return
