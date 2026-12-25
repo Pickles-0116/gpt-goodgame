@@ -69,6 +69,23 @@ func sell_metal(amount: int) -> String:
 	gold += amount * Catalog.METAL_SELL_PRICE
 	return ""
 
+func transfer_ammo_to_warehouse(ammo_type: String, amount: int = -1) -> String:
+	if not ammo.has(ammo_type) or not warehouse_ammo.has(ammo_type):
+		return "未知弹药类型"
+	var available = int(ammo.get(ammo_type, 0))
+	if available <= 0:
+		return "主角战斗栏没有这种备用弹药"
+	if amount < 0:
+		amount = available
+	amount = int(amount)
+	if amount <= 0:
+		return "转入数量必须大于 0"
+	if amount > available:
+		return "主角备用弹药不足"
+	ammo[ammo_type] = available - amount
+	warehouse_ammo[ammo_type] = int(warehouse_ammo.get(ammo_type, 0)) + amount
+	return ""
+
 func buy_wood_pack() -> String:
 	if wood_packs_today >= int(Catalog.WOOD_PACK.daily):
 		return "今日应急木材已售完，黎明后再来"

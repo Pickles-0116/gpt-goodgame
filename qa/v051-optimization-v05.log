@@ -1,0 +1,41 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS R2 initial camp is 34x34
+PASS R2 building is rejected outside the initial camp
+PASS R2 camp expansion reaches level one 46x46
+PASS R2 expanded camp accepts a house outside the old boundary
+PASS R2 player can pass through camp house
+PASS R2 enemy/raider collision still treats camp house as blocking
+PASS R2 direct bullets ignore camp house
+PASS R2 camp house still blocks blast damage
+PASS R1 repair station can be built
+PASS R1 auto repair restores 75 for 10 gold + 1 wood
+PASS R1 repair station panel opens
+PASS R6 selling 5 metal gives 20 gold
+PASS R6 emergency wood pack gives 10 wood for 80 gold
+PASS R6 daily wood pack limit stops the third purchase
+PASS R3 day two east forecast is north-east
+PASS R3 day two west forecast is north-west
+PASS R3 day three has no south side
+PASS R3 day four opens all four sides
+PASS R3 night two spawns only north and the chosen adjacent side
+PASS R5 armored front takes 65 percent damage
+PASS R5 armored back takes full damage
+PASS R5 cysts wind up a ranged attack
+PASS R5 cysts launch a visible projectile
+PASS R5 cyst projectile damages and poisons
+PASS R5 night five introduces an armored infected
+PASS R5 night six introduces a cyst infected
+PASS R4 day three has six raiders and two grenadiers
+PASS R4 grenadier winds up a gas throw
+PASS R4 gas canister produces a gas cloud
+PASS R4 gas cloud poisons the player
+PASS R4 gunshots make nearby raiders investigate
+PASS R4 gas cloud survives save/load
+PASS R7 I opens the backpack
+PASS R7 resource recovery page opens
+PASS R7 living build page opens with camp expansion
+PASS R7 facilities build page opens
+PASS new state fields survive snapshot/restore
+PASS old 0.4.1 snapshot without new fields is accepted
+V05 OPTIMIZATION: 0 failures

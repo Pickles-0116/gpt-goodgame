@@ -49,7 +49,7 @@ var construction: Array = []
 var camera_distance = 33.0
 var sounds = {}
 var rng = RandomNumberGenerator.new()
-const VERSION = "0.5.0"
+const VERSION = "0.5.1"
 const LEGACY_SAVE = "user://emberhold_save.json"
 const CURRENT_SAVE = "user://emberhold_04.json"
 var save_path = CURRENT_SAVE
@@ -61,6 +61,16 @@ var crouching=false
 var pointer_position=Vector2(720,450)
 const CAMERA_OFFSET=Vector3(24,30,28)
 const COLLISION_CELL=6.0
+const GUARD_PATROLS=[
+	[Vector3(-10.5,0,-10.5),Vector3(-2.5,0,-10.5)],
+	[Vector3(10.5,0,-10.5),Vector3(2.5,0,-10.5)],
+	[Vector3(10.5,0,-10.5),Vector3(10.5,0,-2.5)],
+	[Vector3(-10.5,0,-10.5),Vector3(-10.5,0,-2.5)],
+	[Vector3(-10.5,0,10.5),Vector3(-10.5,0,2.5)],
+	[Vector3(10.5,0,10.5),Vector3(10.5,0,2.5)],
+	[Vector3(-10.5,0,10.5),Vector3(-2.5,0,10.5)],
+	[Vector3(10.5,0,10.5),Vector3(2.5,0,10.5)]
+]
 var static_grid={}
 var structure_grid={}
 var indexed_obstacles=-1
@@ -84,7 +94,7 @@ func _ready() -> void:
 	_make_sounds()
 	ui=HUD.new();ui.game=self;add_child(ui)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
-	DisplayServer.window_set_title("余烬围城 · 营地优化 0.5.0")
+	DisplayServer.window_set_title("余烬围城 · 营地优化 0.5.1")
 	if not "--smoke" in OS.get_cmdline_user_args():
 		ui.show_intro()
 
@@ -252,6 +262,15 @@ func buy_wood_pack() -> void:
 	if not err.is_empty():
 		ui.toast(err);return
 	ui.toast("应急木材 +%d · 今日剩余 %d 包" % [int(state.stock.get("wood",0))-wood_before,int(Catalog.WOOD_PACK.daily)-state.wood_packs_today])
+
+func transfer_ammo_to_warehouse(ammo_type: String, amount: int = -1) -> void:
+	var before=int(state.ammo.get(ammo_type,0))
+	var err=state.transfer_ammo_to_warehouse(ammo_type,amount)
+	if not err.is_empty():
+		ui.toast(err);return
+	var moved=before-int(state.ammo.get(ammo_type,0))
+	var names={"9mm":"9mm","rifle":"步枪弹","shell":"霰弹"}
+	ui.toast("已转入公共仓库：%s ×%d" % [names.get(ammo_type,ammo_type),moved])
 
 func _physics_process(delta: float) -> void:
 	if ui==null or ui.is_open or ended: return
@@ -1128,30 +1147,53 @@ func _update_residents(delta: float) -> void:
 				if enemy.pos.distance_to(actor_data.node.position)<1.1 and enemy.cooldown<=0:
 					person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=float(Catalog.ENEMIES[enemy.kind].get("interval",1.0))
 			continue
-		World.animate_actor(actor_data.node,false,delta)
-		var positions=[Vector3(-5,0,-10.5),Vector3(5,0,-10.5),Vector3(10.5,0,-5),Vector3(-10.5,0,-5),Vector3(-9,0,7),Vector3(9,0,7),Vector3(-4,0,10.5),Vector3(4,0,10.5)]
-		var at=positions[int(person.post)%positions.size()].rotated(Vector3.UP,float(guard_direction)*PI/2)
-		actor_data.node.position=at
+		var patrol=GUARD_PATROLS[int(person.post)%GUARD_PATROLS.size()]
+		var patrol_rotation=float(guard_direction)*PI/2.0
+		var endpoint_a=patrol[0].rotated(Vector3.UP,patrol_rotation)
+		var endpoint_b=patrol[1].rotated(Vector3.UP,patrol_rotation)
+		if int(actor_data.get("guard_dir",-1))!=guard_direction:
+			actor_data["guard_dir"]=guard_direction
+			actor_data["patrol_goal"]=1
+			actor_data.node.position=endpoint_a
+		var at:Vector3=actor_data.node.position
 		actor_data.cooldown=maxf(0,actor_data.cooldown-delta)
-		if state.phase!="night" or person.training:
-			_face_idle(actor_data.node,delta);continue
-		var ammo_type="rifle" if person.role=="rifleman" else "9mm"
-		var mag=15 if person.role=="rifleman" else 60
-		if int(person.clip)<=0 and actor_data.cooldown<=0:
-			var amount=mini(mag,int(state.warehouse_ammo[ammo_type]))
-			state.warehouse_ammo[ammo_type]-=amount;person.clip=amount
-			if amount>0: actor_data.cooldown=2.5
-		var target=_defense_target(at,18.0,at.normalized())
+		var target={}
+		if state.phase=="night" and not person.training:
+			var ammo_type="rifle" if person.role=="rifleman" else "9mm"
+			var mag=15 if person.role=="rifleman" else 60
+			if int(person.clip)<=0 and actor_data.cooldown<=0:
+				var amount=mini(mag,int(state.warehouse_ammo[ammo_type]))
+				state.warehouse_ammo[ammo_type]-=amount;person.clip=amount
+				if amount>0: actor_data.cooldown=2.5
+			# 守城人员沿墙巡逻时，只要敌人进入射程且有射界就打，不再限制正面扇区。
+			target=_defense_target(at,18.0,Vector3.ZERO,true)
 		if not target.is_empty():
 			var direction=(target.pos-at).normalized();actor_data.node.rotation.y=atan2(direction.x,direction.z)
 			if actor_data.cooldown<=0 and int(person.clip)>0:
 				person.clip-=1;actor_data.cooldown=1.0 if person.role=="rifleman" else 0.16
 				_hitscan(at+Vector3(0,1.1,0),direction,18,30 if person.role=="rifleman" else 12,Color("9bdac5"))
-		else:
+			World.animate_actor(actor_data.node,false,delta)
+		elif person.training:
+			actor_data.node.position=at
 			_face_idle(actor_data.node,delta)
+			World.animate_actor(actor_data.node,false,delta)
+		else:
+			var patrol_goal=endpoint_b if int(actor_data.get("patrol_goal",1))==1 else endpoint_a
+			var old_position:Vector3=at
+			var next_position=at.move_toward(patrol_goal,2.2*delta)
+			actor_data.node.position=next_position
+			var movement=next_position-old_position
+			if movement.length()>0.005:
+				actor_data.node.rotation.y=atan2(movement.x,movement.z)
+			elif next_position.distance_to(patrol_goal)<0.25:
+				actor_data["patrol_goal"]=0 if int(actor_data.get("patrol_goal",1))==1 else 1
+				var other=endpoint_a if patrol_goal==endpoint_b else endpoint_b
+				var facing=other-next_position;facing.y=0.0
+				if facing.length()>0.01: actor_data.node.rotation.y=atan2(facing.x,facing.z)
+			World.animate_actor(actor_data.node,movement.length()>0.005,delta)
 		for enemy in enemies:
-			if enemy.pos.distance_to(at)<1.1 and enemy.cooldown<=0:
-					person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=float(Catalog.ENEMIES[enemy.kind].get("interval",1.0))
+			if enemy.pos.distance_to(actor_data.node.position)<1.1 and enemy.cooldown<=0:
+				person.hp-=float(Catalog.ENEMIES[enemy.kind].damage);enemy.cooldown=float(Catalog.ENEMIES[enemy.kind].get("interval",1.0))
 	for person in state.residents.duplicate():
 		if person.hp<=0:
 			state.remove_resident(person);alive_ids.erase(person.id);ui.toast("一位居民在守城中牺牲")
@@ -1174,11 +1216,11 @@ func _update_residents(delta: float) -> void:
 				w.gun_clip-=1;w.gun_cooldown=0.2
 				_hitscan(w.pos+Vector3(0,2.1,0),direction,18,12,Color("f1c97e"))
 
-func _defense_target(at: Vector3, distance: float, forward: Vector3) -> Dictionary:
+func _defense_target(at: Vector3, distance: float, forward: Vector3, any_direction: bool = false) -> Dictionary:
 	var chosen={};var best=distance
 	for enemy in enemies:
 		var direction=enemy.pos-at;direction.y=0
-		if direction.length()>best or direction.normalized().dot(forward)<0.2: continue
+		if direction.length()>best or (not any_direction and direction.normalized().dot(forward)<0.2): continue
 		var blocked=false
 		for ob in _shot_cover():
 			if _segment_rect(at,enemy.pos,ob.pos,ob.size): blocked=true;break
@@ -1187,7 +1229,7 @@ func _defense_target(at: Vector3, distance: float, forward: Vector3) -> Dictiona
 
 func rotate_guard_posts() -> void:
 	guard_direction=(guard_direction+1)%4
-	ui.toast("主防方向已调整："+["北侧","东侧","南侧","西侧"][guard_direction])
+	ui.toast("巡逻墙段已调整："+["北侧","东侧","南侧","西侧"][guard_direction])
 
 func _nearest_wall(distance: float = 5.0) -> Dictionary:
 	var best={};var closest=distance
