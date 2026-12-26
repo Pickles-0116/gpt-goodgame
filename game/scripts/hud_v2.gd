@@ -241,15 +241,13 @@ func _ready() -> void:
 	root=Control.new();add_child(root);root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);root.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var theme=Theme.new();var font=SystemFont.new();font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","sans-serif"]);theme.default_font=font;theme.default_font_size=17;root.theme=theme
 	var top=_frame(root,SURFACE,14);top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE);top.offset_left=18;top.offset_right=-18;top.offset_top=16;top.offset_bottom=87
-	var row=HBoxContainer.new();top.add_child(row);row.add_theme_constant_override("separation",22)
+	var row=HBoxContainer.new();top.add_child(row);row.add_theme_constant_override("separation",12)
 	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.4",10,GOLD)
 	var info=VBoxContainer.new();row.add_child(info);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	status=_label(info,"",18,INK);resources=_label(info,"",15,MUTED)
-	_button(row,"采购  P",func():show_shop(),true)
-	_button(row,"建造  B",func():show_build())
-	_button(row,"居民  Tab",show_residents)
-	_button(row,"背包  I",show_inventory)
-	_button(row,"暂停  Esc",show_pause)
+	for entry in [["采购  P",func():show_shop()],["建造  B",func():show_build()],["居民  Tab",show_residents],["背包  I",show_inventory],["暂停  Esc",show_pause]]:
+		var top_button=_button(row,entry[0],entry[1],entry[0].begins_with("采购"))
+		top_button.custom_minimum_size.x=95
 	task_panel=_frame(root,Color("15232d"),14);task_panel.position=Vector2(18,103);task_panel.size=Vector2(245,125)
 	var task_box=VBoxContainer.new();task_panel.add_child(task_box)
 	_label(task_box,"今日安排",13,GOLD)
@@ -347,7 +345,7 @@ func pointer_over_interface() -> bool:
 func _make_modal() -> void:
 	modal=Control.new();root.add_child(modal);modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var shade=ColorRect.new();modal.add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);shade.color=Color(0.025,0.045,0.065,0.68)
-	var panel=_frame(modal,Color("111e28"),24);panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);panel.offset_left=94;panel.offset_right=-94;panel.offset_top=58;panel.offset_bottom=-58
+	var panel=_frame(modal,Color("111e28"),24);panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);panel.offset_left=94;panel.offset_right=-94;panel.offset_top=103;panel.offset_bottom=-58
 	var col=VBoxContainer.new();panel.add_child(col);col.add_theme_constant_override("separation",12)
 	var head=HBoxContainer.new();col.add_child(head);var text=VBoxContainer.new();head.add_child(text);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	modal_title=_label(text,"",27,INK);modal_subtitle=_label(text,"",14,MUTED)
@@ -454,7 +452,9 @@ func show_build(tab: String="living") -> void:
 	_button(tabs,"制作与医疗",show_build.bind("facilities"),tab=="facilities")
 	var note="回核心按 E 入库，设施放好后靠近按 E 使用。急救台可升级为医疗站。" if tab=="facilities" else "接回居民后，按 Tab 分配工作；农田 / 净水站 / 伐木棚各有2个岗位。木材和金属需要先回核心按 E 入库；伐木棚需先扩建到一级营地。"
 	note+=" 木材不足可在 P → 资源回收购买应急木材包（10木材/80金币，每日2包）。"
-	_label(modal_body,note,15,MUTED)
+	var note_label=_label(modal_body,note,15,MUTED)
+	note_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	note_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var grid=_grid(modal_body,2 if tab=="living" else 3)
 	if tab=="defense":_product(grid,"gate","修建北门 · 原缺口","固定修在北侧缺口 · 无需瞄准\n已有两段普通木墙可折抵全部造价","至多80金币 · 10木材",func():game.build_north_gate();show_build("defense"))
 	var ids=["tent","house","farm","water","lumber"] if tab=="living" else ["wall","gate"] if tab=="defense" else ["bench","aid","cook","repair"]
