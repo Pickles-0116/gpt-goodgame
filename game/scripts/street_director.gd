@@ -265,7 +265,8 @@ func damage(r: Dictionary, amount: float) -> void:
 		return
 	var reward=int(r.get("reward",35))
 	game.state.reward_kill(int(r.id),reward)
-	_spawn_drop(r.pos,{"ammo9":18,"food":2,"metal":2})
+	var metal_drop=2+int(maxi(0,int(game.state.day)-2)/4)
+	_spawn_drop(r.pos,{"ammo9":18,"food":2,"metal":metal_drop})
 	r.node.queue_free();raiders.erase(r)
 	game.ui.toast("掠夺者被击败 +%d金币 · 靠近战利品按 E 搜刮" % reward)
 

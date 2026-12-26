@@ -51,7 +51,8 @@ var construction: Array = []
 var camera_distance = 33.0
 var sounds = {}
 var rng = RandomNumberGenerator.new()
-const VERSION = "0.5.3"
+var loot_rng = RandomNumberGenerator.new()
+const VERSION = "0.5.4"
 const LEGACY_SAVE = "user://emberhold_save.json"
 const CURRENT_SAVE = "user://emberhold_04.json"
 var save_path = CURRENT_SAVE
@@ -98,6 +99,7 @@ var last_first_bonus=0
 func _ready() -> void:
 	Engine.max_fps=120
 	rng.randomize()
+	loot_rng.randomize()
 	_setup_input()
 	pointer_position=get_viewport().get_visible_rect().size*0.5
 	_make_lighting()
@@ -107,7 +109,7 @@ func _ready() -> void:
 	_make_sounds()
 	ui=HUD.new();ui.game=self;add_child(ui)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
-	DisplayServer.window_set_title("余烬围城 · 制作台重做 0.5.3")
+	DisplayServer.window_set_title("余烬围城 · 资源刷新 0.5.4")
 	if not "--smoke" in OS.get_cmdline_user_args():
 		ui.show_intro()
 

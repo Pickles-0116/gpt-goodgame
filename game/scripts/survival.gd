@@ -101,12 +101,24 @@ func _daily_supply_total(day_value: int) -> Dictionary:
 	var need=int(game.state.residents.size())+1
 	var total={"food":maxi(6,need),"water":maxi(6,need),"cloth":4,"rubber":2,"medical":1}
 	if day_value<=4:
-		total.merge({"wood":20,"metal":4},true)
+		total.merge({"wood":20,"metal":2},true)
 	elif day_value<=7:
-		total.merge({"wood":30,"metal":6,"cloth":6,"rubber":4,"medical":2},true)
+		total.merge({"wood":30,"metal":8,"cloth":6,"rubber":4,"medical":2},true)
 	else:
-		total.merge({"wood":40,"metal":8,"cloth":8,"rubber":6,"medical":3},true)
+		total.merge({"wood":40,"metal":12,"cloth":8,"rubber":6,"medical":3},true)
 	return total
+
+func _daytime_ammo_chance(day_value: int) -> float:
+	if day_value<=4:return 0.0
+	if day_value<=7:return 0.5
+	return 0.8
+
+func _daytime_ammo_loot(day_value: int) -> Dictionary:
+	if day_value<=7:return {"ammo9":90,"ammo_rifle":24}
+	return {"ammo9":150,"ammo_rifle":48}
+
+func metal_drop_chance(day_value: int) -> float:
+	return minf(0.18,0.03+0.02*float(maxi(0,day_value-2)))
 
 func clear_daily_supplies() -> void:
 	for cache in caches.duplicate():
@@ -147,6 +159,9 @@ func _spawn_daily_supplies(day_value: int) -> void:
 	else:
 		parts=[materials,water_food]
 		parts.append_array(_split_supply_part(misc,count-2))
+	if day_value>=5 and game.loot_rng.randf()<_daytime_ammo_chance(day_value):
+		var ammo_part=parts.back()
+		ammo_part.merge(_daytime_ammo_loot(day_value),true)
 	for i in range(mini(count,parts.size())):
 		var part:Dictionary=parts[i]
 		if part.is_empty():continue
@@ -157,6 +172,8 @@ func _spawn_daily_supplies(day_value: int) -> void:
 			title="医疗/杂项补给"
 		elif part.has("cloth") or part.has("rubber") or part.has("medical"):
 			title="建材/杂项补给"
+		if part.has("ammo9") or part.has("ammo_rifle"):
+			title+=" · 含弹药"
 		var site_index=int(sites[i])
 		var site_name=SUPPLY_SITE_NAMES[site_index] if site_index<SUPPLY_SITE_NAMES.size() else "街区"
 		spawn_cache("supply-%d-%d" % [day_value,i],game._valid_enemy_position(SUPPLY_SITES[site_index],0.5),part,"第%d天 %s · %s" % [day_value,site_name,title])
@@ -176,22 +193,29 @@ func _split_supply_part(source: Dictionary, count: int) -> Array:
 
 func enemy_drop(enemy: Dictionary) -> void:
 	var kind=str(enemy.kind)
-	var chance={"runner":0.40,"brute":0.65,"armored":0.35}
-	if not chance.has(kind): return
-	var first_key="drop_first_"+kind
-	var dry_key="drop_dry_"+kind
+	var rare_chance={"runner":0.40,"brute":0.65,"armored":0.35}
 	var completed=game.state.completed
-	var is_first=not bool(completed.get(first_key,false))
-	var dry=int(completed.get(dry_key,0))
-	var should_drop=is_first or dry>=3 or game.rng.randf()<float(chance[kind])
-	if not should_drop:
-		completed[dry_key]=dry+1
-		return
-	completed[first_key]=true
-	completed[dry_key]=0
-	var loot={"tendon":1} if kind=="runner" else {"bone":1}
-	var title="跑者韧腱" if kind=="runner" else "破墙者骨甲片" if kind=="brute" else "护甲感染者骨甲片"
-	spawn_cache("kill-%d" % int(enemy.id),enemy.pos,loot,title)
+	var loot={}
+	var title_parts:Array[String]=[]
+	if rare_chance.has(kind):
+		var first_key="drop_first_"+kind
+		var dry_key="drop_dry_"+kind
+		var is_first=not bool(completed.get(first_key,false))
+		var dry=int(completed.get(dry_key,0))
+		var should_drop=is_first or dry>=3 or game.rng.randf()<float(rare_chance[kind])
+		if should_drop:
+			completed[first_key]=true
+			completed[dry_key]=0
+			var rare_id="tendon" if kind=="runner" else "bone"
+			loot[rare_id]=int(loot.get(rare_id,0))+1
+			title_parts.append("跑者韧腱" if kind=="runner" else "破墙者骨甲片" if kind=="brute" else "护甲感染者骨甲片")
+		else:
+			completed[dry_key]=dry+1
+	if game.loot_rng.randf()<metal_drop_chance(int(game.state.day)):
+		loot["metal"]=int(loot.get("metal",0))+1
+		title_parts.append("废金属")
+	if loot.is_empty(): return
+	spawn_cache("kill-%d" % int(enemy.id),enemy.pos,loot,"感染者残骸："+" / ".join(title_parts))
 
 func auto_collect_kill_drops() -> String:
 	var totals={}

@@ -9,7 +9,7 @@ internal static class Launcher
     private static void Main()
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
-        foreach (string version in new string[] {"v0.5.3", "v0.5.2", "v0.5.1", "v0.5.0", "v0.4.1", "v0.4", "v0.3", "v0.2", ""})
+        foreach (string version in new string[] {"v0.5.4", "v0.5.3", "v0.5.2", "v0.5.1", "v0.5.0", "v0.4.1", "v0.4", "v0.3", "v0.2", ""})
         {
             string packed = Path.Combine(root, "build", version, "Emberhold.exe");
             if (!File.Exists(packed) || !File.Exists(Path.ChangeExtension(packed, ".pck"))) continue;

@@ -242,7 +242,7 @@ func _ready() -> void:
 	var theme=Theme.new();var font=SystemFont.new();font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","sans-serif"]);theme.default_font=font;theme.default_font_size=17;root.theme=theme
 	var top=_frame(root,SURFACE,14);top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE);top.offset_left=18;top.offset_right=-18;top.offset_top=16;top.offset_bottom=87
 	var row=HBoxContainer.new();top.add_child(row);row.add_theme_constant_override("separation",22)
-	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.3",10,GOLD)
+	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.4",10,GOLD)
 	var info=VBoxContainer.new();row.add_child(info);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	status=_label(info,"",18,INK);resources=_label(info,"",15,MUTED)
 	_button(row,"采购  P",func():show_shop(),true)
@@ -366,7 +366,7 @@ func close() -> void:
 	is_open=false;modal.hide();mode=""
 
 func show_intro() -> void:
-	mode="intro";clear_body("余烬围城","白天搜城 · 入夜守城    /    制作台重做 0.5.3")
+	mode="intro";clear_body("余烬围城","白天搜城 · 入夜守城    /    资源刷新 0.5.4")
 	var title=_label(modal_body,"让余烬成为新的家园。",36,GOLD);title.custom_minimum_size.y=95
 	var row=HBoxContainer.new();modal_body.add_child(row);row.add_theme_constant_override("separation",16)
 	for text in [["01  搜索城镇","找到食物、淡水与幸存者。\n制作台可做手雷、爆破陷阱与弹药。"],["02  建起防线","修墙、训练步枪手、架设自动机枪。\n每笔金币都会改变下一晚的防守。"],["03  守到黎明","亲自瞄准射击，支援薄弱防线。\n清完尸潮，迎来新的白天。"]]:
