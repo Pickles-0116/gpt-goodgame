@@ -9,7 +9,7 @@ var core_hp = 1000.0
 var day_time = 240.0
 var stock = {"food":6, "water":6, "wood":0, "metal":0}
 var bag = {}
-var items = {"grenade":0, "trap":0, "foam":0, "repairkit":0, "medkit":0}
+var items = {"grenade":0, "trap":0, "foam":0, "repairkit":0, "medkit":0, "robot":0}
 var ammo = {"9mm":0, "rifle":0, "shell":0}
 var warehouse_ammo = {"9mm":0, "rifle":0, "shell":0}
 var weapons: Array = []
@@ -424,6 +424,8 @@ func restore(data: Dictionary) -> void:
 	for key in snapshot():
 		if data.has(key):
 			set(key, data[key])
+	for key in ["grenade","trap","foam","repairkit","medkit","robot"]:
+		if not items.has(key):items[key]=0
 	# JSON represents every number as a float; identifiers feed integer arithmetic.
 	for key in ["gold","day","beds","shortage","total_kills","next_resident_id","safe_level","wood_packs_today","food_recycled_today","water_recycled_today","repairkits_today"]: set(key, int(get(key)))
 	safe_level = clampi(safe_level, 0, Catalog.CAMP_LEVELS.size() - 1)

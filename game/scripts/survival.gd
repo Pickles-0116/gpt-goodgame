@@ -288,19 +288,42 @@ func buy_supply(id: String) -> void:
 	account[id] = int(account.get(id,0))+1
 	game.ui.toast("已采购 " + str(Catalog.RES_NAMES[id]))
 
-func begin_craft(id: String, building: Dictionary) -> bool:
+func begin_craft(id: String, building: Dictionary, destination: String = "warehouse") -> bool:
 	if not craft.is_empty():
 		game.ui.toast("已有一项制作正在进行")
 		return false
-	if float(building.hp)<=0 or (id=="meal" and building.id!="cook") or (id!="meal" and building.id!="bench"):
+	if not Catalog.RECIPES.has(id):
 		return false
 	var recipe: Dictionary = Catalog.RECIPES[id]
+	var station=str(recipe.get("station","bench"))
+	if float(building.hp)<=0 or (station=="cook" and building.id!="cook") or (station!="cook" and building.id!="bench"):
+		return false
+	if station=="bench" and int(recipe.get("bench_level",1))>int(building.get("level",1)):
+		game.ui.toast("制作台等级不足，先升级制作台")
+		return false
+	var ammo_type=str(recipe.get("ammo",""))
+	var cap_key=""
+	if ammo_type.is_empty():
+		cap_key=id
+	elif destination=="personal":
+		cap_key=""
+	var caps={"grenade":6,"trap":2,"foam":2,"robot":1}
+	if caps.has(cap_key) and int(game.state.items.get(cap_key,0))+int(recipe.amount)>int(caps[cap_key]):
+		game.ui.toast("库存已达上限")
+		return false
+	if not ammo_type.is_empty():
+		if not destination in ["warehouse","personal"]:
+			return false
+		var target:Dictionary=game.state.warehouse_ammo if destination=="warehouse" else game.state.ammo
+		if int(target.get(ammo_type,0))+int(recipe.amount)>600:
+			game.ui.toast("弹药库存将超过600上限")
+			return false
 	for key in recipe.cost:
 		if int(game.state.stock.get(key,0)) < int(recipe.cost[key]):
 			game.ui.toast("仓库缺少 " + str(Catalog.RES_NAMES[key]) + "。" + str(recipe.detail))
 			return false
 	for key in recipe.cost: game.state.stock[key] -= recipe.cost[key]
-	craft = {"id":id,"uid":building.uid,"left":recipe.seconds,"cost":recipe.cost.duplicate()}
+	craft = {"id":id,"uid":building.uid,"left":recipe.seconds,"cost":recipe.cost.duplicate(),"destination":destination if not ammo_type.is_empty() else ""}
 	game.ui.toast("开始制作 " + str(Catalog.RES_NAMES[id]))
 	return true
 
@@ -313,6 +336,9 @@ func cancel_craft() -> void:
 
 func update_craft(delta: float) -> void:
 	if craft.is_empty(): return
+	if not Catalog.RECIPES.has(str(craft.id)):
+		cancel_craft()
+		return
 	var station_exists = false
 	for building in game.placed_buildings:
 		if int(building.get("uid",0)) == int(craft.uid) and float(building.hp)>0:
@@ -324,7 +350,14 @@ func update_craft(delta: float) -> void:
 	craft.left -= delta
 	if float(craft.left) > 0: return
 	var id: String = craft.id
-	game.state.items[id] = int(game.state.items.get(id,0))+int(Catalog.RECIPES[id].amount)
+	var recipe:Dictionary=Catalog.RECIPES[id]
+	var amount=int(recipe.amount)
+	var ammo_type=str(recipe.get("ammo",""))
+	if not ammo_type.is_empty():
+		var target:Dictionary=game.state.warehouse_ammo if str(craft.get("destination","warehouse"))=="warehouse" else game.state.ammo
+		target[ammo_type]=int(target.get(ammo_type,0))+amount
+	else:
+		game.state.items[id] = int(game.state.items.get(id,0))+amount
 	craft.clear()
 	game.ui.toast("制作完成 · " + str(Catalog.RES_NAMES[id]))
 

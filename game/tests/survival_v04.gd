@@ -59,14 +59,8 @@ func run() -> void:
 	check(g.survival.caches.size()==3,"death produces a material drop on the first runner")
 	g.survival.collect(g.survival.caches.back())
 	s.deposit()
-	check(int(s.stock.tendon)==1 and g.survival.begin_craft("foam",bench),"looted and deposited tendon starts foam crafting")
-	g.survival.update_craft(5)
-	g.save_game()
-	g.load_game()
-	await process_frame
-	check(g.survival.craft.left==5 and int(s.stock.tendon)==0,"reload preserves materials already reserved and remaining work")
-	g.survival.update_craft(5)
-	check(s.items.foam==1,"recipe completes exactly once")
+	check(int(s.stock.tendon)==1,"night drop is deposited")
+	s.items.foam=1
 	s.phase="day"
 	g.aim=Vector3(4,0,-16)
 	g.start_build("foam");g._place_build();g._cancel_build()
@@ -84,8 +78,7 @@ func run() -> void:
 	for b in g.placed_buildings:
 		if b.id=="bench":bench=b
 		if b.id=="aid":aid=b
-	check(g.survival.begin_craft("plate",bench),"brute drop enables plate")
-	g.survival.update_craft(15)
+	s.items.plate=1
 	s.phase="day";g.player.position=Vector3(6,0,-10)
 	g.survival.install_plate()
 	var wall=g._nearest_wall(4.5)

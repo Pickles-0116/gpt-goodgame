@@ -23,6 +23,8 @@ var placed_buildings: Array = []
 var enemies: Array = []
 var followers: Array = []
 var defenders = {}
+var robots: Array = []
+var robot_explosions: Array = []
 var traps: Array = []
 var effects: Array = []
 var spawn_left = 0
@@ -49,7 +51,7 @@ var construction: Array = []
 var camera_distance = 33.0
 var sounds = {}
 var rng = RandomNumberGenerator.new()
-const VERSION = "0.5.2"
+const VERSION = "0.5.3"
 const LEGACY_SAVE = "user://emberhold_save.json"
 const CURRENT_SAVE = "user://emberhold_04.json"
 var save_path = CURRENT_SAVE
@@ -73,6 +75,12 @@ const GUARD_PATROLS=[
 	[Vector3(10.5,0,10.5),Vector3(2.5,0,10.5)]
 ]
 const GUARD_SIDE_ROUTES=[[0,1],[2,5],[3,4],[6,7]]
+const ROBOT_SIDE_ENDPOINTS=[
+	[Vector3(-10.5,0,-10.5),Vector3(10.5,0,-10.5)],
+	[Vector3(10.5,0,-10.5),Vector3(10.5,0,10.5)],
+	[Vector3(-10.5,0,10.5),Vector3(10.5,0,10.5)],
+	[Vector3(-10.5,0,-10.5),Vector3(-10.5,0,10.5)]
+]
 var static_grid={}
 var structure_grid={}
 var indexed_obstacles=-1
@@ -99,7 +107,7 @@ func _ready() -> void:
 	_make_sounds()
 	ui=HUD.new();ui.game=self;add_child(ui)
 	Input.set_default_cursor_shape(Input.CURSOR_CROSS)
-	DisplayServer.window_set_title("余烬围城 · 营地优化 0.5.2")
+	DisplayServer.window_set_title("余烬围城 · 制作台重做 0.5.3")
 	if not "--smoke" in OS.get_cmdline_user_args():
 		ui.show_intro()
 
@@ -730,12 +738,13 @@ func buy(id: String, warehouse: bool = false) -> void:
 		var ammo_type=Catalog.WEAPONS[state.current_weapon].ammo
 		if int(state.ammo[ammo_type])>0:_reload()
 
-func begin_night() -> void:
+func begin_night(robot_side: int = -1) -> void:
 	if state.phase!="day" or ended: return
 	if ui!=null and ui.is_open: ui.close()
 	_cancel_build()
 	_reset_search()
 	_ensure_night_side_choice()
+	_clear_robots(false)
 	state.phase="night"
 	street.clear_raiders()
 	night_sides=state.scheduled_night_sides().duplicate()
@@ -745,6 +754,10 @@ func begin_night() -> void:
 	_apply_phase_lighting()
 	ui.toast("第%d夜 · %d个目标 · %s" % [state.day,night_total,night_forecast()])
 	_sound("alarm")
+	if robot_side>=0 and int(state.items.get("robot",0))>0:
+		state.items.robot=int(state.items.robot)-1
+		_spawn_robot(robot_side)
+		ui.toast("巡逻机器人已部署："+["北侧","东侧","南侧","西侧"][clampi(robot_side,0,3)]+"（使用公共仓库9mm）")
 
 func night_total_for_day(day_value: int) -> int:
 	if day_value<=1:return 12
@@ -772,9 +785,13 @@ func _update_night(delta: float) -> void:
 		if spawn_left>0 and (night_total-spawn_left)%group_size==0:
 			spawn_timer=14.0
 			ui.toast("下一批尸潮约14秒后抵达 · 及时换弹、补给与修复")
+	_update_robots(delta)
 	for enemy in enemies.duplicate():
 		if enemy.hp<=0: continue
 		_update_enemy(enemy,delta)
+	for at in robot_explosions:
+		_explode(at,4.0,180.0,80.0)
+	robot_explosions.clear()
 	if spawn_left==0 and enemies.is_empty(): _dawn()
 
 func _spawn_enemy(kind_override: String = "", position_override = null) -> Dictionary:
@@ -873,6 +890,13 @@ func _nearest_survivor_to(at: Vector3, radius: float = 999.0) -> Dictionary:
 		var distance=node.position.distance_to(at)
 		if distance<best:
 			best=distance;chosen={"kind":"follower","pos":node.position,"node":node,"follower":f}
+	for robot in robots:
+		if float(robot.get("hp",0.0))<=0.0: continue
+		var robot_node=robot.get("node")
+		if not is_instance_valid(robot_node): continue
+		var distance=robot.pos.distance_to(at)
+		if distance<best:
+			best=distance;chosen={"kind":"robot","pos":robot.pos,"node":robot_node,"robot":robot}
 	return chosen
 
 func _damage_survivor_target(target: Dictionary, amount: float) -> void:
@@ -886,6 +910,13 @@ func _damage_survivor_target(target: Dictionary, amount: float) -> void:
 			state.remove_resident(person)
 			ui.toast("一位居民在守城中牺牲")
 	else:
+		if target.kind=="robot":
+			var robot:Dictionary=target.get("robot",{})
+			if robot.is_empty() or not robot in robots: return
+			robot.hp=float(robot.get("hp",0.0))-amount
+			_hurt_flash(target.node)
+			if float(robot.hp)<=0.0:_destroy_robot(robot,true)
+			return
 		var follower:Dictionary=target.get("follower",{})
 		if follower.is_empty() or not follower in followers: return
 		follower["hp"]=float(follower.get("hp",80.0))-amount
@@ -895,6 +926,61 @@ func _damage_survivor_target(target: Dictionary, amount: float) -> void:
 			if is_instance_valid(follower.node):follower.node.queue_free()
 			followers.erase(follower)
 			ui.toast("一位护送中的幸存者遇难")
+
+func _spawn_robot(side: int, at_override = null, hp: float = 50.0, cooldown: float = 0.0, clip: int = 0) -> Dictionary:
+	side=clampi(side,0,3)
+	var route:Array=ROBOT_SIDE_ENDPOINTS[side]
+	var pos:Vector3=route[0] if at_override==null else at_override
+	var node=World.patrol_robot(world)
+	node.position=pos
+	var facing=route[1]-pos;facing.y=0.0
+	if facing.length()>0.1:node.rotation.y=atan2(facing.x,facing.z)
+	var robot={"node":node,"pos":pos,"hp":float(hp),"max_hp":50.0,"side":side,"cooldown":float(cooldown),"clip":int(clip),"goal":1}
+	robots.append(robot)
+	return robot
+
+func _destroy_robot(robot: Dictionary, explode: bool = false) -> void:
+	if not robot in robots:return
+	robots.erase(robot)
+	if explode:
+		robot_explosions.append(robot.pos)
+		ui.toast("巡逻机器人被毁 · 原地殉爆")
+	if is_instance_valid(robot.get("node")):robot.node.queue_free()
+
+func _clear_robots(explode: bool = false) -> void:
+	for robot in robots.duplicate():
+		_destroy_robot(robot,explode)
+
+func _update_robots(delta: float) -> void:
+	for robot in robots.duplicate():
+		if float(robot.get("hp",0.0))<=0.0:
+			_destroy_robot(robot,true)
+			continue
+		robot.cooldown=maxf(0.0,float(robot.get("cooldown",0.0))-delta)
+		if int(robot.get("clip",0))<=0 and float(robot.cooldown)<=0.0:
+			var amount=mini(60,int(state.warehouse_ammo.get("9mm",0)))
+			state.warehouse_ammo["9mm"]=int(state.warehouse_ammo.get("9mm",0))-amount
+			robot["clip"]=int(robot.get("clip",0))+amount
+			if amount>0:robot.cooldown=2.5
+		var target=_defense_target(robot.pos,18.0,Vector3.ZERO,true)
+		if not target.is_empty():
+			var direction=target.pos-robot.pos;direction.y=0.0;direction=direction.normalized()
+			robot.node.rotation.y=atan2(direction.x,direction.z)
+			if float(robot.cooldown)<=0.0 and int(robot.get("clip",0))>0:
+				robot.clip=int(robot.get("clip",0))-1
+				robot.cooldown=0.16
+				_hitscan(robot.pos+Vector3(0,1.1,0),direction,18,12.0,Color("f1c97e"))
+			robot.node.position=robot.pos
+			continue
+		var route:Array=ROBOT_SIDE_ENDPOINTS[int(robot.side)]
+		var goal=route[int(robot.get("goal",1))]
+		var old_position:Vector3=robot.pos
+		var next_position=robot.pos.move_toward(goal,2.2*delta)
+		robot.pos=next_position
+		robot.node.position=next_position
+		var movement=next_position-old_position
+		if movement.length()>0.005:robot.node.rotation.y=atan2(movement.x,movement.z)
+		if next_position.distance_to(goal)<0.25:robot["goal"]=0 if int(robot.get("goal",1))==1 else 1
 
 func _update_enemy(e: Dictionary, delta: float) -> void:
 	var previous_position:Vector3=e.pos
@@ -936,7 +1022,7 @@ func _update_enemy(e: Dictionary, delta: float) -> void:
 			World.animate_actor(e.node,false,delta)
 			return
 	var attacking=false
-	if target_kind in ["resident","follower"]:
+	if target_kind in ["resident","follower","robot"]:
 		if e.pos.distance_to(target)<1.1:
 			attacking=true
 			if e.cooldown<=0:
@@ -1093,6 +1179,8 @@ func _dawn() -> void:
 	last_clear_bonus=clear_bonus
 	last_first_bonus=180 if bonus else 0
 	state.dawn()
+	_clear_robots(false)
+	robot_explosions.clear()
 	var auto_deposited=survival.auto_collect_kill_drops()
 	night_sides=[]
 	_ensure_night_side_choice()
@@ -1222,7 +1310,7 @@ func combat_targets() -> Array:
 	return enemies.duplicate()+street.raiders.duplicate()
 
 func _throw_grenade() -> void:
-	if state.items.grenade<=0: ui.toast("没有手雷，白天去警务点探索获取");return
+	if state.items.grenade<=0: ui.toast("没有手雷，一级制作台可制作；警务点也有首次奖励");return
 	if grenade_cooldown>0: return
 	state.items.grenade-=1;grenade_cooldown=1.0
 	var target=aim
@@ -1426,7 +1514,7 @@ func _nearest_wall(distance: float = 5.0) -> Dictionary:
 func start_build(id: String) -> void:
 	if state.phase!="day": ui.toast("新设施与陷阱只能在白天部署");return
 	if id=="lumber" and state.safe_level<1: ui.toast("完成一级营地扩建后解锁伐木棚");return
-	if id in ["trap","foam"] and int(state.items.get(id,0))<=0: ui.toast("库存没有该陷阱，探索或在工作台制作");return
+	if id in ["trap","foam"] and int(state.items.get(id,0))<=0: ui.toast("库存没有该陷阱，一级制作台可制作爆破陷阱");return
 	_cancel_build();build_mode=id
 	_reset_search()
 	ghost=World.structure(world,"wall" if id in ["trap","foam"] else id,Vector3.ZERO)
@@ -1498,9 +1586,37 @@ func _place_build() -> void:
 	if build_mode in ["wall","gate"]: walls.append(record)
 	else:
 		placed_buildings.append(record)
-		state.buildings.append({"id":build_mode,"uid":record.uid,"hp":record.hp})
+		state.buildings.append({"id":build_mode,"uid":record.uid,"hp":record.hp,"level":1})
 	ui.toast("%s建造完成" % d.name)
 	_update_ghost()
+
+func can_afford(cost: Dictionary) -> bool:
+	if state.gold<int(cost.get("gold",0)):return false
+	for key in cost:
+		if key=="gold":continue
+		if int(state.stock.get(key,0))<int(cost[key]):return false
+	return true
+
+func upgrade_workbench(building: Dictionary) -> bool:
+	if building.id!="bench" or float(building.get("hp",0.0))<=0.0:return false
+	var level=int(building.get("level",1))
+	if level>=3:
+		ui.toast("制作台已满级")
+		return false
+	var cost:Dictionary=Catalog.BENCH_UPGRADES[level+1]
+	if not can_afford(cost):
+		ui.toast("升级所需金币或材料不足")
+		return false
+	state.gold-=int(cost.gold)
+	for key in cost:
+		if key=="gold":continue
+		state.stock[key]=int(state.stock.get(key,0))-int(cost[key])
+	building["level"]=level+1
+	for b in state.buildings:
+		if int(b.get("uid",-1))==int(building.get("uid",-2)):
+			b["level"]=level+1
+	ui.toast("制作台升级至 Lv.%d" % (level+1))
+	return true
 
 func _recover_trap(trap: Dictionary) -> void:
 	if state.phase!="day" or not trap in traps or trap.get("active",false): return
@@ -1645,7 +1761,7 @@ func _unpack_pos(a: Array) -> Vector3:
 	return Vector3(float(a[0]),float(a[1]),float(a[2]))
 
 func save_game() -> void:
-	var data={"player":_pack_pos(player.position),"enemies":[],"walls":[],"buildings":[],"pois":[],"traps":[],"spawn_left":spawn_left,"night_total":night_total,"spawn_timer":spawn_timer,"enemy_serial":enemy_serial,"guard_direction":guard_direction,"followers":[],"construction":[],"grenades":[],"spits":[],"stamina":stamina,"attack_left":attack_left,"reload_left":reload_left,"grenade_cooldown":grenade_cooldown,"night_sides":night_sides.duplicate(),"spawned_armored":spawned_armored,"spawned_cyst":spawned_cyst}
+	var data={"player":_pack_pos(player.position),"enemies":[],"walls":[],"buildings":[],"pois":[],"traps":[],"robots":[],"spawn_left":spawn_left,"night_total":night_total,"spawn_timer":spawn_timer,"enemy_serial":enemy_serial,"guard_direction":guard_direction,"followers":[],"construction":[],"grenades":[],"spits":[],"stamina":stamina,"attack_left":attack_left,"reload_left":reload_left,"grenade_cooldown":grenade_cooldown,"night_sides":night_sides.duplicate(),"spawned_armored":spawned_armored,"spawned_cyst":spawned_cyst}
 	data.street=street.snapshot()
 	data.survival=survival.snapshot()
 	data.crouching=crouching
@@ -1661,6 +1777,7 @@ func save_game() -> void:
 			data[group[1]].append(packed)
 	for p in pois+small_sites: data.pois.append({"id":p.id,"loot":p.loot.duplicate(),"people":p.people,"survivors":p.get("survivors",[]).duplicate(true),"opened":p.get("opened",false)})
 	for t in traps: data.traps.append({"pos":_pack_pos(t.pos),"kind":t.kind,"left":t.get("left",0.0)})
+	for robot in robots: data.robots.append({"pos":_pack_pos(robot.pos),"hp":float(robot.hp),"side":int(robot.side),"cooldown":float(robot.get("cooldown",0.0)),"clip":int(robot.get("clip",0))})
 	for f in followers: data.followers.append({"pos":_pack_pos(f.node.position),"person_name":f.person_name,"hp":f.get("hp",80.0),"survivor_id":f.get("survivor_id","")})
 	for c in construction: data.construction.append({"index":walls.find(c.wall),"kind":c.kind,"left":c.left})
 	for fx in effects:
@@ -1678,7 +1795,7 @@ func load_game() -> bool:
 	_reset_search()
 	sprint_toggled=false
 	world.queue_free()
-	walls=[];enemies=[];placed_buildings=[];followers=[];defenders={};traps=[];effects=[];construction=[]
+	walls=[];enemies=[];placed_buildings=[];followers=[];defenders={};robots=[];robot_explosions=[];traps=[];effects=[];construction=[]
 	_make_world()
 	street=Street.new();street.game=self
 	survival=Survival.new();survival.game=self
@@ -1722,6 +1839,8 @@ func load_game() -> bool:
 	for p in pois+small_sites: _refresh_poi(p)
 	for t in data.get("traps",[]):
 		_add_trap(t.kind,_unpack_pos(t.pos),float(t.get("left",0)))
+	for robot in data.get("robots",[]):
+		_spawn_robot(int(robot.get("side",0)),_unpack_pos(robot.pos),float(robot.get("hp",50.0)),float(robot.get("cooldown",0.0)),int(robot.get("clip",0)))
 	for f in data.get("followers",[]):
 		var node=World.actor(world,Color("aaa789"));node.position=_unpack_pos(f.pos)
 		followers.append({"node":node,"person_name":f.person_name,"hp":f.get("hp",80.0),"survivor_id":f.get("survivor_id","")})

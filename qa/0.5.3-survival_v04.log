@@ -1,0 +1,27 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS new game has two people on the map and original budget
+PASS admission keeps the same person identity
+PASS initial container exhausted
+PASS day two generates two supply caches and limited rescues
+PASS build menu places bench and aid station in the world
+PASS night two guarantees a runner
+PASS death produces a material drop on the first runner
+PASS night drop is deposited
+PASS placed foam trap activates without exploding
+PASS active trap survives reload without reset
+PASS foam ends once
+PASS installed plate reduces brute wall damage
+PASS heavy injury selects appropriate field treatment
+PASS movement cancels aid without using supplies
+PASS field treatment stabilizes wound without curing it
+PASS unrescued people occupy slots across days
+PASS optional toxic zone has accessible exterior shutoff
+PASS toxic site causes exposure
+PASS exterior control shuts down poison source
+PASS ventilation makes the cache reachable without further exposure
+PASS existing aid station upgrades to clinic
+PASS clinic finishes treatment
+PASS resident care restores health and preserves identity
+PASS world, health and identity persist together
+V04 SURVIVAL: 0 failures

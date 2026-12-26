@@ -42,6 +42,7 @@ var location_labels={}
 var minimap
 var footer_hint: Label
 var settings_volume=0.65
+var workbench_ammo_destination="warehouse"
 
 class AimOverlay extends Control:
 	var game
@@ -208,6 +209,12 @@ class ItemIcon extends Control:
 			draw_circle(c,20,Color("536b4e"));draw_rect(Rect2(c+Vector2(-7,-27),Vector2(14,9)),Color("a9b49a"));draw_arc(c+Vector2(8,-27),8,-1.2,0.8,8,Color("c8b474"),4,true)
 		elif kind=="repairkit":
 			draw_style_box(_rounded(Color("7b8a7f")),Rect2(c-Vector2(27,17),Vector2(54,34)));draw_rect(Rect2(c+Vector2(-8,0),Vector2(16,4)),Color("d8c58c"));draw_arc(c+Vector2(0,-18),14,PI,TAU,10,Color("b7c3b3"),4,true)
+		elif kind=="robot":
+			draw_rect(Rect2(c+Vector2(-24,6),Vector2(48,16)),Color("596a68"))
+			draw_rect(Rect2(c+Vector2(-16,-12),Vector2(32,15)),Color("829a91"))
+			draw_circle(c+Vector2(-12,20),7,Color("2c3a3c"));draw_circle(c+Vector2(12,20),7,Color("2c3a3c"))
+			draw_circle(c+Vector2(0,-16),4,Color("e3b35e"))
+			draw_line(c+Vector2(14,-2),c+Vector2(37,-10),color,6,true)
 		elif kind=="crowbar":
 			draw_line(c+Vector2(-20,20),c+Vector2(16,-16),Color("b86f54"),8,true);draw_arc(c+Vector2(17,-16),12,-1.6,0.6,10,Color("b86f54"),7,true)
 		elif kind=="lumber":
@@ -235,7 +242,7 @@ func _ready() -> void:
 	var theme=Theme.new();var font=SystemFont.new();font.font_names=PackedStringArray(["Microsoft YaHei UI","Microsoft YaHei","sans-serif"]);theme.default_font=font;theme.default_font_size=17;root.theme=theme
 	var top=_frame(root,SURFACE,14);top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE);top.offset_left=18;top.offset_right=-18;top.offset_top=16;top.offset_bottom=87
 	var row=HBoxContainer.new();top.add_child(row);row.add_theme_constant_override("separation",22)
-	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.2",10,GOLD)
+	var brand=VBoxContainer.new();row.add_child(brand);_label(brand,"余烬围城",23,INK);_label(brand,"EMBERHOLD  /  0.5.3",10,GOLD)
 	var info=VBoxContainer.new();row.add_child(info);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	status=_label(info,"",18,INK);resources=_label(info,"",15,MUTED)
 	_button(row,"采购  P",func():show_shop(),true)
@@ -287,13 +294,16 @@ func _process(delta: float) -> void:
 		task_label.text=game.night_forecast()+"\nR 换弹 · 3 撬棍 · G 投雷\n下一只约 %.0fs · E 修墙" % maxf(0,game.spawn_timer)
 	if s.phase=="day":
 		task_label.text+="\n今晚："+game.night_forecast()
+	elif not game.robots.is_empty():
+		var active_robot=game.robots[0]
+		task_label.text+="\n巡逻机器人：%s  %d/50" % [["北侧","东侧","南侧","西侧"][clampi(int(active_robot.get("side",0)),0,3)],int(active_robot.get("hp",0.0))]
 	if not game.survival.craft.is_empty():
 		task_label.text+="\n制作中 %.0f秒" % game.survival.craft.left
 	if s.current_weapon=="melee":weapon_label.text="应急撬棍";ammo_label.text="近战"
 	else:
 		var w=Catalog.WEAPONS[s.current_weapon];weapon_label.text=w.name+"  ·  "+str(s.levels[s.current_weapon])+"级";ammo_label.text="%d / %d" % [s.clips[s.current_weapon],s.ammo[w.ammo]]
 	if game.reload_left>0:ammo_label.text="装填 %.1fs" % game.reload_left
-	equipment_label.text="手雷 %d   陷阱 %d   医疗 %d    背包 %d/8" % [s.items.grenade,s.items.trap,s.items.medkit,bag]
+	equipment_label.text="手雷 %d   陷阱 %d   机器人 %d   医疗 %d    背包 %d/8" % [s.items.grenade,s.items.trap,int(s.items.get("robot",0)),s.items.medkit,bag]
 	prompt.text=game.interaction_hint
 	prompt_frame.visible=not is_open and not game.interaction_hint.is_empty()
 	search_bar.visible=game.search_active and not is_open
@@ -356,10 +366,10 @@ func close() -> void:
 	is_open=false;modal.hide();mode=""
 
 func show_intro() -> void:
-	mode="intro";clear_body("余烬围城","白天搜城 · 入夜守城    /    营地优化 0.5.2")
+	mode="intro";clear_body("余烬围城","白天搜城 · 入夜守城    /    制作台重做 0.5.3")
 	var title=_label(modal_body,"让余烬成为新的家园。",36,GOLD);title.custom_minimum_size.y=95
 	var row=HBoxContainer.new();modal_body.add_child(row);row.add_theme_constant_override("separation",16)
-	for text in [["01  搜索城镇","找到食物、淡水与幸存者。\n珍贵的手雷和陷阱只有探索能获得。"],["02  建起防线","修墙、训练步枪手、架设自动机枪。\n每笔金币都会改变下一晚的防守。"],["03  守到黎明","亲自瞄准射击，支援薄弱防线。\n清完尸潮，迎来新的白天。"]]:
+	for text in [["01  搜索城镇","找到食物、淡水与幸存者。\n制作台可做手雷、爆破陷阱与弹药。"],["02  建起防线","修墙、训练步枪手、架设自动机枪。\n每笔金币都会改变下一晚的防守。"],["03  守到黎明","亲自瞄准射击，支援薄弱防线。\n清完尸潮，迎来新的白天。"]]:
 		var card=_frame(row,Color("20303c"),20);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL;var v=VBoxContainer.new();card.add_child(v);_label(v,text[0],21,INK);var l=_label(v,text[1],16,MUTED);l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
 	var spacer=Control.new();modal_body.add_child(spacer);spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	_label(modal_body,"WASD 移动 · 左键攻击 · R 换弹 · 3 撬棍 · E 搜索 · P 采购 · B 建造 · Tab 居民 · I 背包",16,MUTED)
@@ -369,7 +379,7 @@ func show_shop(tab: String="weapons") -> void:
 	if tab=="build":show_build();return
 	if tab=="units":tab="units"
 	if tab=="supply":tab="ammo"
-	mode="shop";shop_tab=tab;clear_body("采购中心","当前金币 %d    ·    采购时暂停    ·    手雷与陷阱为探索专属" % game.state.gold)
+	mode="shop";shop_tab=tab;clear_body("采购中心","当前金币 %d    ·    采购时暂停    ·    手雷与爆破陷阱可在制作台制作" % game.state.gold)
 	var tabs=HBoxContainer.new();modal_body.add_child(tabs)
 	for entry in [["weapons","个人枪械"],["ammo","弹药补给"],["medical","医疗与后勤"],["units","协防训练"],["defense","城防改装"],["recycle","资源回收"]]:
 		_button(tabs,entry[1],show_shop.bind(entry[0]),entry[0]==tab)
@@ -430,7 +440,8 @@ func show_shop(tab: String="weapons") -> void:
 	else:
 		_product(grid,"turret","墙载自动机枪","无需人员 · 18米射程\n靠近目标墙段安装，使用仓库9mm","650 金币 + 10金属",func():game.install_turret();show_shop(tab))
 		_product(grid,"upgrade","强化围墙","耐久上限 300 → 700\n靠近目标墙段改装，保留耐久比例","120 金币 + 5金属",func():game.upgrade_wall();show_shop(tab))
-		_product(grid,"plate","复合护板","破墙者伤害降低25%\n白天靠近木墙安装工作台成品","库存 %d" % int(s.items.get("plate",0)),func():game.survival.install_plate();show_shop(tab))
+		if int(s.items.get("plate",0))>0:
+			_product(grid,"plate","复合护板","破墙者伤害降低25%\n旧版库存仍可安装","库存 %d" % int(s.items.get("plate",0)),func():game.survival.install_plate();show_shop(tab))
 		_product(grid,"repairkit","应急加固包","靠近受损围墙/城门按 R 立即修复 150 耐久\n每日最多 2 个 · 库存 %d" % int(s.items.get("repairkit",0)),"%d 金币" % int(Catalog.REPAIRKIT.price),func():game.buy_repairkit();show_shop(tab))
 		_label(modal_body,"需要新建墙体、住房或部署陷阱？按 B 打开独立建造面板。",16,MUTED)
 
@@ -465,8 +476,8 @@ func show_build(tab: String="living") -> void:
 		else:
 			var repair_note=_button(modal_body,"自动维修站建造后自动启用",func():pass)
 			repair_note.disabled=true
-	if tab=="defense":_product(grid,"trap","爆破陷阱","探索专属 · 触发后消耗\n白天预埋，未触发可按 E 回收","部署 · 库存 %d" % game.state.items.trap,func():close();game.start_build("trap"))
-	if tab=="defense":_product(grid,"foam","缠绕陷阱","工作台制作 · 区域减速持续8秒","部署 · 库存 %d" % int(game.state.items.get("foam",0)),func():close();game.start_build("foam"))
+	if tab=="defense":_product(grid,"trap","爆破陷阱","一级制作台制作 · 触发后消耗\n白天预埋，未触发可按 E 回收","部署 · 库存 %d" % game.state.items.trap,func():close();game.start_build("trap"))
+	if tab=="defense" and int(game.state.items.get("foam",0))>0:_product(grid,"foam","缠绕陷阱","旧版库存 · 区域减速持续8秒","部署 · 库存 %d" % int(game.state.items.get("foam",0)),func():close();game.start_build("foam"))
 
 func show_medical() -> void:
 	mode="medical"
@@ -480,7 +491,10 @@ func show_medical() -> void:
 
 func show_facility(building: Dictionary) -> void:
 	mode="facility"
-	clear_body(Catalog.BUILDINGS[building.id].name,"仓库材料按用途预留    ·    关闭面板继续游戏时间")
+	var bench_level=int(building.get("level",1))
+	var heading=Catalog.BUILDINGS[building.id].name
+	if building.id=="bench":heading+="  Lv.%d" % bench_level
+	clear_body(heading,"仓库材料按用途预留    ·    关闭面板继续游戏时间")
 	if building.id in ["aid","clinic"]:
 		_label(modal_body,game.survival.symptoms(),19,INK)
 		_label(modal_body,"护理消耗1医疗辅料。医疗站还可以处理中毒和感染。",16,MUTED)
@@ -499,13 +513,43 @@ func show_facility(building: Dictionary) -> void:
 		_label(modal_body,"正在制作 %s，剩余 %.1f秒" % [Catalog.RES_NAMES[game.survival.craft.id],game.survival.craft.left],16,GOLD)
 		if int(game.survival.craft.uid)==int(building.uid):
 			_button(modal_body,"取消制作并退回材料",func():game.survival.cancel_craft();show_facility(building))
+	if building.id=="cook":
+		var cook_grid=_grid(modal_body,3)
+		var meal_recipe=Catalog.RECIPES["meal"]
+		var meal_costs:Array[String]=[]
+		for key in meal_recipe.cost:meal_costs.append("%s %d/%d" % [Catalog.RES_NAMES[key],int(game.state.stock.get(key,0)),meal_recipe.cost[key]])
+		_product(cook_grid,"meal","%s ×%d" % [Catalog.RES_NAMES.meal,meal_recipe.amount],"  ".join(meal_costs)+"\n"+meal_recipe.detail,"制作 · %d秒" % meal_recipe.seconds,func():if game.survival.begin_craft("meal",building):close())
+		return
+	if building.id!="bench":return
+	if bench_level>=3:
+		_label(modal_body,"制作台已满级：一级投掷物与陷阱，二级弹药，三级巡逻机器人。",15,MUTED)
+	else:
+		var next_level=bench_level+1
+		var upgrade_cost:Dictionary=Catalog.BENCH_UPGRADES[next_level]
+		var upgrade_parts:Array[String]=[]
+		for key in upgrade_cost:upgrade_parts.append("%s %d" % [("金币" if key=="gold" else Catalog.RES_NAMES.get(key,key)),int(upgrade_cost[key])])
+		var upgrade_button=_button(modal_body,"升级制作台至 Lv.%d · %s" % [next_level," / ".join(upgrade_parts)],func():if game.upgrade_workbench(building):show_facility(building))
+		upgrade_button.disabled=not game.can_afford(upgrade_cost)
+	if bench_level>=2:
+		var receiver=HBoxContainer.new();modal_body.add_child(receiver);_label(receiver,"弹药成品去向",16,MUTED)
+		var dest=OptionButton.new();receiver.add_child(dest);dest.custom_minimum_size=Vector2(210,42)
+		dest.add_item("公共仓库");dest.add_item("随身")
+		dest.selected=0 if workbench_ammo_destination=="warehouse" else 1
+		dest.item_selected.connect(func(index):workbench_ammo_destination="warehouse" if index==0 else "personal")
+		_label(receiver,"  仓库 9mm %d / 步枪 %d / 霰弹 %d" % [int(game.state.warehouse_ammo.get("9mm",0)),int(game.state.warehouse_ammo.get("rifle",0)),int(game.state.warehouse_ammo.get("shell",0))],15,MUTED)
 	var grid=_grid(modal_body,3)
-	var recipes=["meal"] if building.id=="cook" else ["foam","plate","bandage"]
-	for id in recipes:
-		var recipe=Catalog.RECIPES[id]
-		var costs: Array[String]=[]
-		for key in recipe.cost: costs.append("%s %d/%d" % [Catalog.RES_NAMES[key],int(game.state.stock.get(key,0)),recipe.cost[key]])
-		_product(grid,id,"%s ×%d" % [Catalog.RES_NAMES[id],recipe.amount],"  ".join(costs)+"\n"+recipe.detail,"制作 · %d秒" % recipe.seconds,func():if game.survival.begin_craft(id,building):close())
+	for id in Catalog.BENCH_RECIPES:
+		var recipe:Dictionary=Catalog.RECIPES[id]
+		if int(recipe.get("bench_level",1))>bench_level:continue
+		var costs:Array[String]=[]
+		for key in recipe.cost:costs.append("%s %d/%d" % [Catalog.RES_NAMES[key],int(game.state.stock.get(key,0)),recipe.cost[key]])
+		var title="%s ×%d" % [Catalog.RES_NAMES[id],int(recipe.amount)]
+		if id=="robot":title+="  ·  库存 %d" % int(game.state.items.get("robot",0))
+		_product(grid,id,title,"  ".join(costs)+"\n"+recipe.detail,"制作 · %d秒" % recipe.seconds,func():if game.survival.begin_craft(id,building,workbench_ammo_destination):close())
+	if bench_level<2:
+		_label(modal_body,"升级二级解锁：9mm、步枪弹、霰弹制作。",15,MUTED)
+	if bench_level<3:
+		_label(modal_body,"升级三级解锁：防守巡逻机器人。",15,MUTED)
 
 func show_repair_station(building: Dictionary) -> void:
 	mode="facility"
@@ -560,8 +604,9 @@ func show_inventory(tab: String = "") -> void:
 					transfer_action=func():game.transfer_ammo_to_warehouse(ammo_type);show_inventory("gear")
 				_inventory_card(grid,entry[1],entry[2],"%d / 600" % personal,"仓库 %d · 个人备用可转入公共仓库" % stored,action_text,transfer_action,personal<=0)
 		"items":
-			for id in ["bandage","hemostat","cleanser","medkit","painkiller","antibiotic","antidote","meal","flare","grenade","trap","foam","repairkit","plate"]:
+			for id in ["bandage","hemostat","cleanser","medkit","painkiller","antibiotic","antidote","meal","flare","grenade","trap","foam","repairkit","plate","robot"]:
 				var count=int(s.items.get(id,0))
+				if id in ["foam","plate"] and count<=0:continue
 				_inventory_card(grid,id,Catalog.RES_NAMES.get(id,id),"×%d" % count,_inventory_detail(id),"",Callable(),count<=0)
 		"bag":
 			if s.bag.is_empty():
@@ -579,7 +624,7 @@ func show_inventory(tab: String = "") -> void:
 			for entry in [["9mm","ammo9","9mm 子弹"],["rifle","ammo_rifle","步枪弹"],["shell","ammo_shell","霰弹"]]:
 				var ammo_type:String=entry[0]
 				var stored=int(s.warehouse_ammo.get(ammo_type,0))
-				_inventory_card(grid,entry[1],entry[2],"×%d" % stored,"公共弹药仓库 · 步枪手、机枪手和墙载自动机枪使用","",Callable(),stored<=0)
+				_inventory_card(grid,entry[1],entry[2],"×%d" % stored,"公共弹药仓库 · 步枪手、机枪手、巡逻机器人和墙载自动机枪使用","",Callable(),stored<=0)
 			_label(grid,"个人备用弹药请在“随身装备”页选择“全部转入仓库”。",15,MUTED)
 	_button(modal_body,"关闭  I",close,true)
 
@@ -599,12 +644,13 @@ func _inventory_detail(id: String) -> String:
 	if Catalog.LOGISTICS.has(id):
 		return str(Catalog.LOGISTICS[id].detail)
 	match id:
-		"grenade": return "投掷爆炸；探索/击杀获得，不可购买"
-		"trap": return "白天预埋，敌人触发爆炸；未触发可按 E 回收"
-		"foam": return "部署后缠绕减速；工作台制作"
+		"grenade": return "一级制作台制作；原有探索奖励保留"
+		"trap": return "爆破陷阱：一级制作台制作；白天预埋，触发爆炸；未触发可按 E 回收"
+		"foam": return "旧版缠绕陷阱，仅供旧存档已有库存使用"
 		"meal": return "恢复35体力，抵扣今日一份口粮；炊事台制作"
 		"repairkit": return "靠近受损围墙或城门按 R：立即修复150耐久；每日可买2个"
-		"plate": return "安装到围墙，降低破墙者伤害；工作台制作"
+		"plate": return "旧版复合护板，仅供旧存档已有库存安装"
+		"robot": return "三级制作台制作；一次性，当晚巡逻；50生命，被僵尸咬到0血原地爆炸；按机枪手方式用公共仓库9mm"
 	return "物品"
 
 func _material_hint(id: String) -> String:
@@ -613,10 +659,10 @@ func _material_hint(id: String) -> String:
 		"water": return "营地饮水，黎明消耗；水塔/民居/日常补给"
 		"wood": return "建筑与修复主材；民居/五金厂/水塔/仓库/日常补给"
 		"metal": return "城防与设施；可在 P 资源回收卖 4 金币"
-		"cloth": return "绷带/缠绕陷阱；民居/医疗补给"
-		"rubber": return "复合护板/缠绕陷阱；五金厂/仓库/每日补给"
-		"tendon": return "跑者掉落；制作缠绕陷阱"
-		"bone": return "破墙者/护甲感染者掉落；制作复合护板"
+		"cloth": return "手雷/爆破陷阱/弹药/巡逻机器人；民居/医疗补给"
+		"rubber": return "手雷/爆破陷阱/弹药/巡逻机器人；五金厂/仓库/每日补给"
+		"tendon": return "跑者掉落；制作巡逻机器人"
+		"bone": return "破墙者/护甲感染者掉落；制作巡逻机器人"
 		"medical": return "急救台护理/绷带；警务点/医疗补给"
 	return "物资"
 
@@ -711,7 +757,17 @@ func show_night_confirmation() -> void:
 			if w.open:warnings.append(("北门" if w.pos.z<0 else "南门")+"还开着；敌人遇到开门可以直接通过。")
 	if not north and game.state.day==1:warnings.append("北侧仍是缺口？可按 B → 城防 → 修建北门。")
 	_label(modal_body,"\n\n".join(warnings) if not warnings.is_empty() else "物资已准备好，祝你守住这一晚。",20,INK)
-	_button(modal_body,"确认入夜",func():close();game.begin_night(),true);_button(modal_body,"继续准备",close)
+	var robot_picker:OptionButton=null
+	var robot_stock=int(game.state.items.get("robot",0))
+	if robot_stock>0:
+		var robot_note="巡逻机器人库存 %d：今晚可部署 1 台，消耗库存并使用公共仓库 9mm（同机枪手）。" % robot_stock
+		if int(game.state.warehouse_ammo.get("9mm",0))<=0:robot_note+="\n注意：公共仓库 9mm 为 0，机器人今晚不会开火。"
+		var note_label=_label(modal_body,robot_note,16,GOLD);note_label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		var robot_row=HBoxContainer.new();modal_body.add_child(robot_row);_label(robot_row,"机器人协助方向",16,MUTED)
+		robot_picker=OptionButton.new();robot_row.add_child(robot_picker);robot_picker.custom_minimum_size=Vector2(210,42)
+		for option in ["不部署","北侧","东侧","南侧","西侧"]:robot_picker.add_item(option)
+		robot_picker.selected=0
+	_button(modal_body,"确认入夜",func():close();game.begin_night(robot_picker.selected-1 if robot_picker!=null else -1),true);_button(modal_body,"继续准备",close)
 
 func show_help() -> void:
 	mode="help";clear_body("操作教程与生存流程","随时按 H 查看 · 打开菜单时暂停 · Esc 返回游戏")
@@ -726,7 +782,7 @@ func show_help() -> void:
 		["守城步枪手","训练完成并选择巡逻侧后沿该侧墙来回巡逻；夜晚会自动攻击射程内、枪线可达的任意方向敌人。每人可在 Tab 居民面板单独换巡逻侧，点击“自动分散巡逻”可把协防分到四方。使用公共仓库步枪弹，接敌后先瞄准再开火。"],
 		["首日建议","500金币：手枪180 + 两包9mm120 + 北门80，可另买医疗包60。搜索北侧民居，回核心 E，再 B → 城防修北门，靠近 E 开关。"],
 		["夜袭与街头帮派","第1夜仅北侧；第2夜北+东北或西北；第3夜北/东/西；第4夜起四向。第二天白天起橙点是敌对帮派；第3天起留意掷弹手的毒气落点。"],
-		["制作、医疗与补给","B → 制作与医疗建工作台、急救台、炊事台和自动维修站。E 领取夜间掉落和浅蓝临时补给。M 选药，Q 快速急救，V 投信号棒。"],
+		["制作、医疗与补给","B → 制作与医疗建工作台、急救台、炊事台和自动维修站。E 打开制作台可升级 Lv.1→Lv.2→Lv.3；一级做手雷/爆破陷阱，二级做弹药，三级做巡逻机器人。E 领取夜间掉落和浅蓝临时补给。M 选药，Q 快速急救，V 投信号棒。"],
 		["营地扩建与维修","B → 居住与生产可扩建安全区；B → 制作与医疗建自动维修站，每4秒用10金币+1木材修补最多75点。"],
 		["资源回收与背包","P → 资源回收可卖废金属（4金币/个）、买应急木材包（10木材/80金币，每天2包）并回收多余食水；P → 城防改装可买应急加固包（每日2个），靠近受损墙体按 R 立即修复150耐久。按 I 查看枪械、药品、弹药、背包与仓库。"]
 	]:

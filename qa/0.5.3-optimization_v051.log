@@ -1,0 +1,18 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS rifleman can be trained
+PASS rifleman training completes
+PASS rifleman patrols back and forth along the wall
+PASS rifleman any-direction target includes old back cone
+PASS rifleman fires at an enemy outside the old forward cone
+PASS all personal rifle ammo transfers to warehouse
+PASS partial ammo transfer
+PASS empty personal ammo is rejected
+PASS inventory tab opens: gear
+PASS inventory tab opens: items
+PASS inventory tab opens: bag
+PASS inventory tab opens: stock
+PASS inventory tab opens: ammo
+PASS inventory exposes ammo transfer button
+PASS ammo shop exposes transfer buttons
+V051 OPTIMIZATION: 0 failures

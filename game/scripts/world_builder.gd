@@ -148,6 +148,18 @@ static func turret(parent: Node3D) -> Node3D:
 	box(root, Vector3(-0.37,1.95,0), Vector3(0.18,0.3,0.4), Color("d3a85e"))
 	return root
 
+static func patrol_robot(parent: Node3D) -> Node3D:
+	var root=Node3D.new();parent.add_child(root)
+	box(root,Vector3(0,0.34,0),Vector3(0.9,0.34,0.62),Color("596a68"))
+	box(root,Vector3(0,0.72,0),Vector3(0.68,0.5,0.52),Color("829a91"))
+	cylinder(root,Vector3(-0.34,0.2,0),0.2,0.42,Color("2c3a3c")).rotation.z=PI/2
+	cylinder(root,Vector3(0.34,0.2,0),0.2,0.42,Color("2c3a3c")).rotation.z=PI/2
+	box(root,Vector3(0,1.08,0),Vector3(0.42,0.26,0.38),Color("a5bbb0"))
+	cylinder(root,Vector3(0,1.08,0.29),0.11,0.12,Color("e3b35e")).rotation.x=PI/2
+	box(root,Vector3(0.26,0.84,0.46),Vector3(0.14,0.14,0.92),Color("263536"))
+	box(root,Vector3(-0.24,0.96,-0.18),Vector3(0.16,0.56,0.16),Color("758d83"))
+	return root
+
 static func build(parent: Node3D) -> Dictionary:
 	var data = {"pois":[], "small_sites":[], "search_props":[], "walls":[], "obstacles":[], "core":null}
 	var rng = RandomNumberGenerator.new()

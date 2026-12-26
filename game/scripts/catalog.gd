@@ -13,7 +13,7 @@ const SUPPLIES = {
 	"medkit": {"name":"医疗包", "price":60, "amount":1}
 }
 const BUILDINGS = {
-	"bench": {"name":"制作工作台", "price":100, "wood":10, "metal":0, "hp":300.0, "size":Vector2(3,3), "desc":"靠近按 E 制作陷阱、护板和绷带"},
+	"bench": {"name":"制作工作台", "price":100, "wood":10, "metal":0, "hp":300.0, "size":Vector2(3,3), "desc":"靠近按 E 升级制作台，制作手雷、爆破陷阱、弹药与巡逻机器人"},
 	"aid": {"name":"营地急救台", "price":80, "wood":6, "metal":0, "cloth":2, "hp":250.0, "size":Vector2(3,3), "desc":"现场护理及医疗站升级，无需用电"},
 	"clinic": {"name":"医疗站", "price":200, "wood":0, "metal":8, "medical":4, "hp":400.0, "size":Vector2(3,3), "desc":"在急救台升级，可处理中毒与感染"},
 	"cook": {"name":"炊事台", "price":100, "wood":8, "metal":3, "hp":250.0, "size":Vector2(3,3), "desc":"将库存食水做成可随身携带的熟食"},
@@ -34,8 +34,8 @@ const CAMP_LEVELS = [
 const METAL_SELL_PRICE = 4
 const WOOD_PACK = {"amount":10, "price":80, "daily":2}
 const REPAIRKIT = {"price":80, "daily":2}
-const STACK = {"food":6, "water":6, "wood":10, "metal":5, "trap":2, "foam":2, "repairkit":2, "cloth":10, "rubber":10, "tendon":5, "bone":5, "medical":5}
-const RES_NAMES = {"food":"食物", "water":"淡水", "wood":"木材", "metal":"废金属", "grenade":"手雷", "trap":"爆破陷阱", "foam":"缠绕陷阱", "repairkit":"加固包", "medkit":"医疗包", "ammo9":"9mm子弹", "ammo_rifle":"步枪子弹", "ammo_shell":"霰弹", "cloth":"布料", "rubber":"橡胶", "tendon":"跑者韧腱", "bone":"破墙者骨甲片", "medical":"医疗辅料", "plate":"复合护板", "bandage":"绷带", "hemostat":"止血包", "cleanser":"消毒用品", "painkiller":"止痛药", "antibiotic":"抑菌药", "antidote":"解毒剂", "meal":"熟食餐", "flare":"信号棒"}
+const STACK = {"food":6, "water":6, "wood":10, "metal":5, "trap":2, "foam":2, "repairkit":2, "robot":1, "cloth":10, "rubber":10, "tendon":5, "bone":5, "medical":5}
+const RES_NAMES = {"food":"食物", "water":"淡水", "wood":"木材", "metal":"废金属", "grenade":"手雷", "trap":"爆破陷阱", "foam":"缠绕陷阱", "repairkit":"加固包", "medkit":"医疗包", "ammo9":"9mm子弹", "ammo_rifle":"步枪子弹", "ammo_shell":"霰弹", "cloth":"布料", "rubber":"橡胶", "tendon":"跑者韧腱", "bone":"破墙者骨甲片", "medical":"医疗辅料", "plate":"复合护板", "bandage":"绷带", "hemostat":"止血包", "cleanser":"消毒用品", "painkiller":"止痛药", "antibiotic":"抑菌药", "antidote":"解毒剂", "meal":"熟食餐", "flare":"信号棒", "robot":"防守巡逻机器人"}
 const LOGISTICS = {
 	"bandage":{"price":15,"detail":"3秒包扎，止轻出血并回复15生命"},
 	"hemostat":{"price":25,"detail":"2秒稳定重出血"},
@@ -49,10 +49,18 @@ const LOGISTICS = {
 	"water":{"price":20,"detail":"安全淡水送至营地仓库"}
 }
 const RECIPES = {
-	"foam":{"cost":{"cloth":2,"rubber":2,"tendon":1},"amount":1,"seconds":10.0,"detail":"跑者掉韧腱。布料找民居，橡胶找维修厂。"},
-	"plate":{"cost":{"metal":4,"rubber":2,"bone":1},"amount":1,"seconds":15.0,"detail":"破墙者掉骨甲片。靠近围墙在城防改装安装。"},
-	"bandage":{"cost":{"cloth":2,"medical":1},"amount":2,"seconds":8.0,"detail":"布料找民居，医疗辅料找警务和医疗补给。"},
-	"meal":{"cost":{"food":2,"water":1,"wood":1},"amount":2,"seconds":8.0,"detail":"恢复体力，并抵扣主角今日一份口粮。"}
+	"grenade":{"cost":{"metal":3,"cloth":2,"rubber":1},"amount":1,"seconds":18.0,"bench_level":1,"station":"bench","detail":"投掷后约1.5秒爆炸，中心/边缘约100/40。"},
+	"trap":{"cost":{"metal":4,"rubber":2,"cloth":1},"amount":1,"seconds":20.0,"bench_level":1,"station":"bench","detail":"白天预埋，敌人靠近触发约180/80爆炸；未触发可收回。"},
+	"ammo9":{"cost":{"metal":2,"cloth":1,"rubber":1},"amount":24,"seconds":18.0,"bench_level":2,"station":"bench","ammo":"9mm","detail":"24发9mm，可送到随身或公共仓库。"},
+	"ammo_rifle":{"cost":{"metal":4,"rubber":2,"cloth":1},"amount":18,"seconds":24.0,"bench_level":2,"station":"bench","ammo":"rifle","detail":"18发步枪弹，可送到随身或公共仓库。"},
+	"ammo_shell":{"cost":{"metal":5,"rubber":2,"cloth":2},"amount":6,"seconds":26.0,"bench_level":2,"station":"bench","ammo":"shell","detail":"6发霰弹，可送到随身或公共仓库。"},
+	"robot":{"cost":{"metal":8,"rubber":4,"cloth":2,"tendon":1,"bone":1},"amount":1,"seconds":35.0,"bench_level":3,"station":"bench","detail":"一次性巡逻机器人：50生命；按机枪手方式使用公共仓库9mm，阵亡原地范围爆炸。"},
+	"meal":{"cost":{"food":2,"water":1,"wood":1},"amount":2,"seconds":8.0,"station":"cook","detail":"恢复体力，并抵扣主角今日一份口粮。"}
+}
+const BENCH_RECIPES = ["grenade","trap","ammo9","ammo_rifle","ammo_shell","robot"]
+const BENCH_UPGRADES = {
+	2: {"gold":160,"wood":12,"metal":6,"cloth":2},
+	3: {"gold":280,"wood":20,"metal":10,"tendon":2}
 }
 const ENEMIES = {
 	"walker": {"name":"游荡感染者", "hp":60.0, "speed":1.7, "damage":10.0, "wall_damage":12.0, "reward":15, "color":"#8d9b69"},

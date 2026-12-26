@@ -1,0 +1,31 @@
+Godot Engine v4.5.1.stable.official.f62fdbde1 - https://godotengine.org
+
+PASS workbench starts at level one
+PASS old workbench recipes are removed from the catalog
+PASS level one cannot make ammunition
+PASS level one starts grenade crafting
+PASS level one completes a grenade
+PASS old foam recipe is gone
+PASS workbench upgrades to level two immediately with resources
+PASS workbench upgrades to level three immediately
+PASS level three upgrade uses the existing 280 gold cost
+PASS level two starts public warehouse ammo crafting
+PASS ammo craft sends 24 rounds to public warehouse
+PASS level two can craft ammunition for personal reserve
+PASS ammo craft sends 18 rifle rounds to personal ammo
+PASS an ammo craft can be started before save/load
+PASS in-progress ammo craft and destination survive save/load
+PASS reloaded ammo craft completes once
+PASS level three starts patrol robot crafting
+PASS level three completes one patrol robot
+PASS patrol robot stock is capped at one
+PASS workbench level and robot stock survive save/load
+PASS night deployment consumes one robot with 50 health on the selected side
+PASS active robot survives save/load without double consumption
+PASS robot loads 60 public warehouse 9mm like the gunner
+PASS robot fires with the gunner damage profile
+PASS zombies can bite the patrol robot
+PASS robot death queues its explosion
+PASS robot explosion resolves once and clears nearby infected
+PASS choosing not to deploy leaves the robot in stock
+V053 OPTIMIZATION: 0 failures

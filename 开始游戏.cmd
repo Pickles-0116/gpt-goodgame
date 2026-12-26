@@ -1,5 +1,9 @@
 @echo off
 cd /d "%~dp0"
+if exist "build\v0.5.3\Emberhold.exe" if exist "build\v0.5.3\Emberhold.pck" (
+  start "" "build\v0.5.3\Emberhold.exe" --windowed --resolution 1440x900 --log-file "%~dp0game\playtest-v0.5.3.log"
+  exit /b 0
+)
 if exist "build\v0.5.2\Emberhold.exe" if exist "build\v0.5.2\Emberhold.pck" (
   start "" "build\v0.5.2\Emberhold.exe" --windowed --resolution 1440x900 --log-file "%~dp0game\playtest-v0.5.2.log"
   exit /b 0
